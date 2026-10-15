@@ -64,6 +64,8 @@ pub struct Session {
     pub started_at: Instant,
     /// Whether the admin has been told it seems stuck before starting.
     pub is_reported_stuck: bool,
+    /// Why its conversation's fullness last couldn't be read, so it is said once.
+    pub context_problem: Option<String>,
     /// Messages handed to it run as its next turn, which may be after the
     /// one it's in now: whether that next turn only answers heads-ups.
     pub next_turn_answers_announcements: Option<bool>,
@@ -288,6 +290,7 @@ pub fn spawn_session(daemon: &Arc<Daemon>, request: SpawnRequest) -> Result<Sess
         stopped_because: None,
         started_at: Instant::now(),
         is_reported_stuck: false,
+        context_problem: None,
         next_turn_answers_announcements: None,
         is_answering_announcements: false,
         screen: vt100::Parser::new(TERMINAL_ROWS, TERMINAL_COLUMNS, TERMINAL_HISTORY_LINES),

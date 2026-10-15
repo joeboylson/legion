@@ -26,7 +26,7 @@ fn content_length(request: &str) -> usize {
 /// and gives back every request it was sent when joined.
 pub fn fake_server(replies: Vec<Option<String>>) -> (OpenCodeServer, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let server = OpenCodeServer { port: listener.local_addr().unwrap().port(), password: "pw".into(), tag: "tag-1".into() };
+    let server = OpenCodeServer { port: listener.local_addr().unwrap().port(), password: "pw".into(), tag: "tag-1".into(), context_limit: None };
     let serving = thread::spawn(move || {
         replies
             .into_iter()

@@ -11,7 +11,7 @@ use crate::{
     shared_tools::{shared_tools, shared_tools_folder},
     mission_parts::{part_first_prompt, part_instructions},
     store::PartCheckout,
-    constants::{STOPPED_ON_REQUEST_REASON, STRATEGIST_DISALLOWED_TOOLS, DEFAULT_OPERATOR_COPY_LIMIT, PROMPTS_FOLDER_NAME, MISSION_BRANCH_PREFIX, RECENT_POSTMORTEM_COUNT, WORKTREES_FOLDER_NAME},
+    constants::{DEFAULT_CLEAR_AT_PERCENT, DEFAULT_TEMPLATE_CLEAR_AT_PERCENT, STOPPED_ON_REQUEST_REASON, STRATEGIST_DISALLOWED_TOOLS, DEFAULT_OPERATOR_COPY_LIMIT, PROMPTS_FOLDER_NAME, MISSION_BRANCH_PREFIX, RECENT_POSTMORTEM_COUNT, WORKTREES_FOLDER_NAME},
     daemon::{Daemon, State},
     git::{create_worktree, current_branch, is_git_repo},
     naming::{choose_position, copy_positions, idle_copy_to_free, operator_of_position},
@@ -119,7 +119,7 @@ fn commander_launch(state: &State, folder_index: usize, deployment: &Deployment,
         allowed_tools: Vec::new(),
         disallowed_tools: Vec::new(),
         first_prompt: first_prompt.unwrap_or_else(|| COMMANDER_FIRST_PROMPT.into()),
-        clear_at: clear_at_percent(None, settings.clear_at),
+        clear_at: clear_at_percent(None, settings.clear_at, DEFAULT_CLEAR_AT_PERCENT),
     };
     Ok((launch, fingerprint))
 }
@@ -145,7 +145,7 @@ fn strategist_launch(state: &State, folder_index: usize, deployment: &Deployment
         allowed_tools: Vec::new(),
         disallowed_tools: STRATEGIST_DISALLOWED_TOOLS.iter().map(|tool| tool.to_string()).collect(),
         first_prompt: STRATEGIST_FIRST_PROMPT.into(),
-        clear_at: clear_at_percent(None, settings.clear_at),
+        clear_at: clear_at_percent(None, settings.clear_at, DEFAULT_CLEAR_AT_PERCENT),
     })
 }
 
@@ -201,11 +201,11 @@ fn operator_launch(
         on_template: template.is_some(),
     };
     let system_prompt = operator_prompt(&position, deployment, operator_briefing, briefing);
-    // A template session has no add-on to say how full its conversation is.
-    let clear_at = match template {
-        Some(_) => None,
-        None => clear_at_percent(operator.config.clear_at, settings.clear_at),
+    let default_clear_at = match template {
+        Some(_) => DEFAULT_TEMPLATE_CLEAR_AT_PERCENT,
+        None => DEFAULT_CLEAR_AT_PERCENT,
     };
+    let clear_at = clear_at_percent(operator.config.clear_at, settings.clear_at, default_clear_at);
     Ok(LaunchPlan {
         position,
         system_prompt,

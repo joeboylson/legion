@@ -7,6 +7,8 @@ use legion_proto::NAME;
 
 use crate::{
     harness::{fill, uses_blank, Blanks, FilledCommand, HarnessTemplate},
+    model_choice::ModelChoice,
+    opencode_context::context_limit,
     opencode_server::{new_server, OpenCodeServer},
     session_arguments::{session_arguments, LaunchPlan},
 };
@@ -87,13 +89,18 @@ fn template_blanks(launch: &LaunchPlan, place: &LaunchPlace, config_file: Option
     }
 }
 
+fn context_limit_of(filled: &FilledCommand, choice: &ModelChoice) -> Option<u64> {
+    context_limit(filled.config_file.as_deref()?, choice.name.as_deref()?, choice.model.as_deref()?)
+}
+
 /// Fills the template and writes the session's tools config file and its
 /// own config file, if it has one.
 fn template_program(template: &HarnessTemplate, launch: &LaunchPlan, place: &LaunchPlace) -> Result<SessionProgram, String> {
     let config_file = template.config_file.as_ref().map(|_| place.config_file);
-    let server = new_server(free_local_port()?)?;
+    let mut server = new_server(free_local_port()?)?;
     let blanks = template_blanks(launch, place, config_file, &server);
     let filled = fill(template, &blanks)?;
+    server.context_limit = context_limit_of(&filled, &launch.model_choice);
     write_session_file(place.tools_config_file, place.tools_config)?;
     if let (Some(path), Some(config)) = (config_file, &filled.config_file) {
         write_session_file(path, config)?;

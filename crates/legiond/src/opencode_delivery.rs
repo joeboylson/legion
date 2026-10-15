@@ -83,7 +83,7 @@ mod tests {
     #[tokio::test]
     async fn a_server_that_is_gone_fails_the_delivery() {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let server = OpenCodeServer { port, password: "x".into(), tag: "tag-1".into() };
+        let server = OpenCodeServer { port, password: "x".into(), tag: "tag-1".into(), context_limit: None };
         let mut delivered = Vec::new();
         let failure = deliver_in_order(&server, "ses_1", &[(1, "a".into())], |id| {
             delivered.push(id);

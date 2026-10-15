@@ -12,13 +12,15 @@ use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use crate::ids::new_id;
 use crate::constants::{OPENCODE_PASSWORD_BYTES, OPENCODE_REQUEST_TIMEOUT, OPENCODE_SESSIONS_PATH, OPENCODE_USER};
 
-/// Where a session's server listens, the password Legion gave it, and the
-/// title (`tag`) its one OpenCode conversation is made with.
+/// Where a session's server listens, the password Legion gave it, the
+/// title (`tag`) its one OpenCode conversation is made with, and the
+/// context limit of its model, when the session's config gives one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenCodeServer {
     pub port: u16,
     pub password: String,
     pub tag: String,
+    pub context_limit: Option<u64>,
 }
 
 /// A password only Legion and the session's own script know.
@@ -27,7 +29,7 @@ pub fn new_server(port: u16) -> Result<OpenCodeServer, String> {
     std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut random))
         .map_err(|error| format!("can't make a password: {error}"))?;
-    Ok(OpenCodeServer { port, password: random.iter().map(|byte| format!("{byte:02x}")).collect(), tag: new_id() })
+    Ok(OpenCodeServer { port, password: random.iter().map(|byte| format!("{byte:02x}")).collect(), tag: new_id(), context_limit: None })
 }
 
 const BASE64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -163,7 +165,7 @@ mod tests {
         assert!(get(&server, "/x").await.unwrap_err().contains("401"));
         serving.join().unwrap();
         let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = OpenCodeServer { port: silent.local_addr().unwrap().port(), password: "pw".into(), tag: "tag-1".into() };
+        let server = OpenCodeServer { port: silent.local_addr().unwrap().port(), password: "pw".into(), tag: "tag-1".into(), context_limit: None };
         assert_eq!(get(&server, "/x").await.unwrap_err(), "timed out");
     }
 }

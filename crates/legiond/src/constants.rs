@@ -99,6 +99,9 @@ pub const PROMPTS_FOLDER_NAME: &str = "prompts";
 /// How full (in percent) a conversation may get before its session hands
 /// over to a fresh one, unless legion.json or operator.json says otherwise.
 pub const DEFAULT_CLEAR_AT_PERCENT: u8 = 30;
+/// The same for a template session, whose models have smaller contexts and
+/// compact less well.
+pub const DEFAULT_TEMPLATE_CLEAR_AT_PERCENT: u8 = 60;
 /// Backstop for a session that doesn't hand over: Claude Code summarizes the
 /// conversation this many points past clearAt, never past the cap.
 pub const AUTOCOMPACT_POINTS_PAST_CLEAR_AT: u8 = 10;
@@ -169,6 +172,10 @@ pub const OPENCODE_ACTIVE_PATH: &str = "/api/session/active";
 /// Every session OpenCode has stored for this repo, from every worktree and every earlier
 /// server, not just this one's, so a session in it is only ours after checking when and where it began.
 pub const OPENCODE_SESSIONS_PATH: &str = "/api/session";
+/// How many of a session's newest messages are read to find its last finished model step.
+pub const OPENCODE_MESSAGES_PAGE: u32 = 20;
+/// What the server plans each model around, for a session whose config gives no limit.
+pub const OPENCODE_MODELS_PATH: &str = "/api/model";
 /// Random bytes in a session's server password.
 pub const OPENCODE_PASSWORD_BYTES: usize = 24;
 /// Reopening a deployment waits this long for its sessions, still stopping from
