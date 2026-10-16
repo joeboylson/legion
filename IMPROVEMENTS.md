@@ -234,3 +234,9 @@ is written and tested, but legiond hasn't been reinstalled with it yet.
   string from a file named in `settings.json`. Give Legion one env file
   (for example `~/.local/share/legion/.env`) that legiond loads at start, so
   adapters read their secrets from there instead of one file each.
+- **Borrow from OpenHarness** (https://github.com/autonomous-ai/openharness).
+  It's a command center for watching and reaching many coding agents across
+  machines; Legion runs the work itself. Ideas worth taking: support more
+  agent tools (Codex, Cursor, Amp and others) as a third adapter type, a key
+  that jumps to whatever is waiting on you, and encrypted machine-to-machine
+  links with no open ports in place of SSH forwarding.
