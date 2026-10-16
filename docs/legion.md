@@ -350,8 +350,14 @@ tool's first comment line.
   machine (default 6); an unanswered permission request is refused after
   `permissionTimeoutMinutes` (default 30). Both are in
   `~/.local/share/legion/settings.json`, read each time they're needed, so a
-  change needs no restart. (`webPort`, the app's browser address, is the
-  one setting read only at start.)
+  change needs no restart. (`webPort`, the app's browser address, and
+  `store`, where deployments are kept, are read only at start.)
+- **Where deployments are kept.** In SQLite files on this machine unless the
+  machine settings say `"store": {"adapter": "postgres", "connectionFile":
+  "<file holding the connection string>"}`, with an optional `"schema"`
+  (default `legion`). Postgres starts empty: nothing moves over from SQLite.
+  Its connection is always encrypted, but the server's certificate isn't
+  checked, as with libpq's `sslmode=require`.
 - **Tells the commander when the team changes.** A commander is told its
   pipeline and copy limits when it starts. If the pipeline or an operator's
   `operator.json` changes while it runs, Legion sends it the new ones.
@@ -374,7 +380,9 @@ tool's first comment line.
   and worktrees, and in `deployments/<id>/legion.db` each deployment's own
   missions and log (only ever added to). A folder from before deployments had
   their own stores is split on legiond's first start, and its shared
-  `legion.db` kept beside them as `legion.db.split-<time>`.
+  `legion.db` kept beside them as `legion.db.split-<time>`. With the
+  Postgres store, deployments, missions and logs are in its schema
+  instead, each deployment's store named `<name>-<hash>/<id>`.
 - `~/.local/share/legion/prompts/`: each session's instructions, as Claude
   reads them.
 - `~/.local/share/legion/legiond.log`: legiond's output, when it runs as

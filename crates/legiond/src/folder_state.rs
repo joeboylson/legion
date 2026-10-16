@@ -13,7 +13,7 @@ use crate::{
     constants::{FOLDERS_FOLDER_NAME, FOLDER_REGISTRY_FILE_NAME, MISSIONS_FOLDER_NAME},
     ids::short_hash,
     setup::{operator_names, pipeline_names, read_settings},
-    store_adapters::{open_deployment_store, open_deployment_stores, remove_deployment_store, DeploymentStore},
+    store_adapters::{open_deployment_store, open_deployment_stores, remove_deployment_store, DeploymentStore, StoreAdapter},
 };
 
 pub struct FolderState {
@@ -23,6 +23,7 @@ pub struct FolderState {
     pub outside_folder: PathBuf,
     /// By deployment ID.
     stores: HashMap<String, DeploymentStore>,
+    store_adapter: StoreAdapter,
     pub deployments: Vec<Deployment>,
 }
 
@@ -34,12 +35,12 @@ pub fn outside_folder_for(data_folder: &Path, folder: &Path, folder_name: &str) 
 }
 
 impl FolderState {
-    pub fn open(data_folder: &Path, path: &Path) -> Result<FolderState, String> {
+    pub fn open(data_folder: &Path, path: &Path, store_adapter: &StoreAdapter) -> Result<FolderState, String> {
         let settings = read_settings(path)?;
         let outside_folder = outside_folder_for(data_folder, path, &settings.name);
         let missions_folder = outside_folder.join(MISSIONS_FOLDER_NAME);
         fs::create_dir_all(&missions_folder).map_err(|error| format!("can't create {}: {error}", missions_folder.display()))?;
-        let stores: HashMap<String, DeploymentStore> = open_deployment_stores(&outside_folder)?.into_iter().collect();
+        let stores: HashMap<String, DeploymentStore> = open_deployment_stores(store_adapter, &outside_folder)?.into_iter().collect();
         let folder_path = path.to_string_lossy().into_owned();
         let mut deployments: Vec<Deployment> = stores
             .values()
@@ -50,7 +51,7 @@ impl FolderState {
             .map(|deployment| Deployment { folder: folder_path.clone(), ..deployment })
             .collect();
         deployments.sort_by_key(|deployment| deployment.started_ms);
-        Ok(FolderState { path: path.to_path_buf(), name: settings.name, outside_folder, stores, deployments })
+        Ok(FolderState { path: path.to_path_buf(), name: settings.name, outside_folder, stores, store_adapter: store_adapter.clone(), deployments })
     }
 
     /// Where a deployment's missions and log are kept.
@@ -63,7 +64,7 @@ impl FolderState {
 
     /// Gives a new deployment its own store.
     pub fn add_deployment(&mut self, deployment: Deployment) -> Result<(), String> {
-        let store = open_deployment_store(&self.outside_folder, &deployment.id)?;
+        let store = open_deployment_store(&self.store_adapter, &self.outside_folder, &deployment.id)?;
         store.add_deployment(&deployment)?;
         self.stores.insert(deployment.id.clone(), store);
         self.deployments.push(deployment);
@@ -75,7 +76,7 @@ impl FolderState {
         self.store(deployment_id)?.delete_deployment(deployment_id)?;
         self.stores.remove(deployment_id);
         self.deployments.retain(|known| known.id != deployment_id);
-        remove_deployment_store(&self.outside_folder, deployment_id)
+        remove_deployment_store(&self.store_adapter, &self.outside_folder, deployment_id)
     }
 
     /// The newest entries of a kind across every deployment in the folder,

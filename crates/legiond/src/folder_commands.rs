@@ -21,7 +21,7 @@ impl Daemon {
             return Ok(Reply::Folder { folder: known.info(), created_setup: false });
         }
         let created_setup = ensure_setup(&folder_path)?;
-        let folder = FolderState::open(&self.config.data_folder, &folder_path)?;
+        let folder = FolderState::open(&self.config.data_folder, &folder_path, &self.config.store_adapter)?;
         let info = folder.info();
         state.folders.push(folder);
         write_folder_registry(&self.config.data_folder, &state.folders)?;

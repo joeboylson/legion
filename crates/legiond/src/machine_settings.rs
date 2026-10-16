@@ -4,7 +4,10 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::constants::{DEFAULT_MAX_BUSY_SESSIONS, DEFAULT_PERMISSION_TIMEOUT_MINUTES, DEFAULT_WEB_PORT, MACHINE_SETTINGS_FILE_NAME};
+use crate::{
+    constants::{DEFAULT_MAX_BUSY_SESSIONS, DEFAULT_PERMISSION_TIMEOUT_MINUTES, DEFAULT_WEB_PORT, MACHINE_SETTINGS_FILE_NAME},
+    store_setting::StoreSetting,
+};
 
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -14,11 +17,13 @@ pub struct MachineSettings {
     /// The local port the app is served on for a browser; 0 for none. Read
     /// only when legiond starts.
     pub web_port: u16,
+    /// Where deployments are kept. Read only when legiond starts.
+    pub store: StoreSetting,
 }
 
 impl Default for MachineSettings {
     fn default() -> Self {
-        MachineSettings { max_busy_sessions: DEFAULT_MAX_BUSY_SESSIONS, permission_timeout_minutes: DEFAULT_PERMISSION_TIMEOUT_MINUTES, web_port: DEFAULT_WEB_PORT }
+        MachineSettings { max_busy_sessions: DEFAULT_MAX_BUSY_SESSIONS, permission_timeout_minutes: DEFAULT_PERMISSION_TIMEOUT_MINUTES, web_port: DEFAULT_WEB_PORT, store: StoreSetting::default() }
     }
 }
 
@@ -50,5 +55,25 @@ mod tests {
     #[test]
     fn unknown_settings_are_refused() {
         assert!(parse_machine_settings(r#"{"maxBusy": 2}"#).is_err());
+    }
+
+    #[test]
+    fn the_store_is_sqlite_unless_postgres_is_chosen() {
+        assert_eq!(parse_machine_settings("{}").unwrap().store, StoreSetting::Sqlite);
+        assert_eq!(parse_machine_settings(r#"{"store": {"adapter": "sqlite"}}"#).unwrap().store, StoreSetting::Sqlite);
+        let postgres = parse_machine_settings(r#"{"store": {"adapter": "postgres", "connectionFile": "/keys/url.txt", "schema": "mine"}}"#).unwrap();
+        let expected = StoreSetting::Postgres { connection_file: "/keys/url.txt".into(), schema: Some("mine".into()) };
+        assert_eq!(postgres.store, expected);
+    }
+
+    #[test]
+    fn a_store_setting_that_isnt_whole_or_known_is_refused() {
+        let refused = [
+            r#"{"store": {"adapter": "postgres"}}"#,
+            r#"{"store": {"adapter": "postgres", "connectionFile": "/keys/url.txt", "password": "x"}}"#,
+            r#"{"store": {"adapter": "mysql"}}"#,
+            r#"{"store": {}}"#,
+        ];
+        assert!(refused.iter().all(|text| parse_machine_settings(text).is_err()));
     }
 }

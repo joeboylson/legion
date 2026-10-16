@@ -12,6 +12,7 @@ hyper-util = { version = "0.1", features = ["client-legacy", "server", "service"
 legion-control-folder = { path = "../../adapters/control/folder" }
 legion-proto = { path = "../legion-proto" }
 legion-store = { path = "../legion-store" }
+legion-store-postgres = { path = "../../adapters/store/postgres" }
 legion-store-sqlite = { path = "../../adapters/store/sqlite" }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -26,5 +27,6 @@ vt100 = "0.15"
 [dev-dependencies]
 legion-client = { path = "../legion-client" }
 legion-store = { path = "../legion-store", features = ["testing"] }
+legion-store-postgres = { path = "../../adapters/store/postgres", features = ["testing"] }
 futures-util = "0.3"
 tokio-tungstenite = "0.28"

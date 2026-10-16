@@ -71,6 +71,7 @@ mod shared_tools;
 mod stalled_work;
 mod state_lookup;
 mod store_adapters;
+mod store_setting;
 mod terminal_key;
 mod team_changes;
 mod tool_sharing;
@@ -92,6 +93,7 @@ use crate::{
     machine_settings::read_machine_settings,
     server::{claim_socket, router},
     socket_serving::serve_socket,
+    store_adapters::open_store_adapter,
     web_server::{web_address, web_router},
 };
 
@@ -149,10 +151,13 @@ async fn run() -> Result<(), String> {
         .and_then(|path| path.parent().map(PathBuf::from))
         .ok_or("can't tell where legiond lives")?;
     // Read now to refuse a broken file at the start; it's read again each time it's needed.
-    let web_port = read_machine_settings(&data_folder)?.web_port;
+    let machine_settings = read_machine_settings(&data_folder)?;
+    let web_port = machine_settings.web_port;
+    let store_adapter = open_store_adapter(&machine_settings.store)?;
     let app_folder = arguments.app_folder;
 
-    let daemon = Daemon::new(Config { data_folder, socket_path: socket_path.clone(), addon_folder: arguments.addon_folder, claude_command: arguments.claude_command, binary_folder });
+    let config = Config { data_folder, socket_path: socket_path.clone(), addon_folder: arguments.addon_folder, claude_command: arguments.claude_command, binary_folder, store_adapter };
+    let daemon = Daemon::new(config);
     let folder_count = daemon.state.lock().unwrap().folders.len();
     println!("{NAME}d: listening on {} (Claude Code {}, {folder_count} folders)", socket_path.display(), version_label(claude_version));
 

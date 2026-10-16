@@ -25,6 +25,7 @@ use crate::{
     request_replays::RequestReplays,
     session_commands::StartRequest,
     sessions::Session,
+    store_adapters::StoreAdapter,
 };
 
 pub struct Config {
@@ -34,6 +35,7 @@ pub struct Config {
     pub claude_command: String,
     /// Where legiond and the legion command live.
     pub binary_folder: PathBuf,
+    pub store_adapter: StoreAdapter,
 }
 
 pub struct Daemon {
@@ -109,7 +111,7 @@ impl Daemon {
         let folders = read_folder_registry(&config.data_folder)
             .into_iter()
             .filter_map(|path| {
-                FolderState::open(&config.data_folder, &path)
+                FolderState::open(&config.data_folder, &path, &config.store_adapter)
                     .inspect_err(|error| eprintln!("{LEGION}d: skipping {}: {error}", path.display()))
                     .ok()
             })
