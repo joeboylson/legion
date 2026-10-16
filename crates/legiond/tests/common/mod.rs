@@ -24,8 +24,10 @@ pub const OPERATOR: &str = "echoer";
 const PIPELINE: &str = "solo";
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 const POLL_GAP: Duration = Duration::from_millis(100);
-/// Set by the shell or the terminal, not by Legion, and different per machine.
-const MACHINE_ENV: [&str; 3] = ["SHLVL", "_", "SHELL"];
+/// Set by the shell, the terminal or macOS, not by Legion, and different per
+/// machine. macOS sets `__CF_USER_TEXT_ENCODING` in every process launchd
+/// starts, and in legiond itself since the Postgres client links CoreFoundation.
+const MACHINE_ENV: [&str; 4] = ["SHLVL", "_", "SHELL", "__CF_USER_TEXT_ENCODING"];
 
 pub fn fake_harness() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-harness.sh"))
@@ -56,13 +58,18 @@ pub struct ThrowawayLegion {
 
 impl ThrowawayLegion {
     pub async fn start(name: &str) -> ThrowawayLegion {
+        ThrowawayLegion::start_with_settings(name, &serde_json::json!({ "webPort": 0 })).await
+    }
+
+    /// With `machine_settings` as its settings.json.
+    pub async fn start_with_settings(name: &str, machine_settings: &serde_json::Value) -> ThrowawayLegion {
         let home = PathBuf::from(format!("/tmp/lg-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let data = home.join(".local/share/legion");
         let repo = home.join("repo");
         let out = home.join("out");
         [&data, &repo, &out].iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
-        std::fs::write(data.join("settings.json"), r#"{"webPort": 0}"#).unwrap();
+        std::fs::write(data.join("settings.json"), machine_settings.to_string()).unwrap();
         run("git", &["init", "-q"], &repo);
         run("git", &["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-q", "--allow-empty", "-m", "init"], &repo);
         let addon = addon_folder();
