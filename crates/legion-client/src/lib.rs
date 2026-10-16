@@ -58,7 +58,13 @@ fn didnt_answer(reason: &str) -> String {
 impl Client {
     /// A client that dials when it first has something to say.
     pub fn at(socket_path: PathBuf) -> Client {
-        Client { socket_path, websocket: None, caller: caller_from_environment(), requests_sent: 0 }
+        Client::at_as(socket_path, caller_from_environment())
+    }
+
+    /// Like `at`, but speaking as `caller` whatever the environment says:
+    /// for a process that talks to more than one legiond at once.
+    pub fn at_as(socket_path: PathBuf, caller: Option<Caller>) -> Client {
+        Client { socket_path, websocket: None, caller, requests_sent: 0 }
     }
 
     pub fn from_environment() -> Result<Client, String> {

@@ -18,7 +18,7 @@ use std::{
 };
 
 use legion_client::Client;
-use legion_proto::{Command, MissionId, Reply, SessionInfo, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET};
+use legion_proto::{Caller, Command, MissionId, Reply, SessionInfo};
 
 pub const OPERATOR: &str = "echoer";
 const PIPELINE: &str = "solo";
@@ -49,6 +49,7 @@ pub struct ThrowawayLegion {
     pub home: PathBuf,
     pub repo: PathBuf,
     pub out: PathBuf,
+    pub socket: PathBuf,
     legiond: Child,
     pub client: Client,
 }
@@ -78,12 +79,10 @@ impl ThrowawayLegion {
             .unwrap();
         let socket = data.join("legiond.sock");
         wait_for(|| socket.exists().then_some(()));
-        // The client reads these; this test process may itself run inside a Legion session.
-        std::env::remove_var(ENV_DEPLOYMENT);
-        std::env::remove_var(ENV_POSITION);
-        std::env::set_var(ENV_SOCKET, &socket);
-        let client = Client::connect().await.unwrap();
-        ThrowawayLegion { home, repo, out, legiond, client }
+        // Not from the environment: tests run in parallel in one process, each
+        // with its own legiond, and this process may itself run inside a Legion session.
+        let client = Client::at_as(socket.clone(), None);
+        ThrowawayLegion { home, repo, out, socket, legiond, client }
     }
 
     pub fn folder(&self) -> String {
@@ -91,13 +90,9 @@ impl ThrowawayLegion {
     }
 
     /// A second connection that speaks as the session at `position`, the way its tools do.
-    pub async fn client_as(&self, deployment: &str, position: &str) -> Client {
-        std::env::set_var(ENV_DEPLOYMENT, deployment);
-        std::env::set_var(ENV_POSITION, position);
-        let client = Client::connect().await.unwrap();
-        std::env::remove_var(ENV_DEPLOYMENT);
-        std::env::remove_var(ENV_POSITION);
-        client
+    pub fn client_as(&self, deployment: &str, position: &str) -> Client {
+        let caller = Caller { deployment: deployment.into(), position: position.into() };
+        Client::at_as(self.socket.clone(), Some(caller))
     }
 
     pub async fn send(&mut self, command: Command) -> Reply {
