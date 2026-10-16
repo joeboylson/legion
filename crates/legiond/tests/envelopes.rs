@@ -19,6 +19,8 @@ use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 const POLL_GAP: Duration = Duration::from_millis(100);
+/// Long enough for an event to arrive if one were going to.
+const QUIET_WAIT: Duration = Duration::from_secs(2);
 const DROPPED_TITLE: &str = "Dropped in the inbox";
 const INBOX_FOLDER_NAME: &str = "inbox";
 
@@ -180,9 +182,16 @@ async fn a_session_isnt_let_watch() {
     let mut legion = ThrowawayLegion::start("session-watch").await;
     legion.set_up_folder().await;
     let deployment = legion.start_deployment_with_a_mission().await;
-    let mut session = legion.client_as(&deployment, OPERATOR);
-    let refused = session.ask(Command::Watch).await.unwrap_err();
-    assert!(refused.contains("watch everything"), "{refused}");
+    let mut session = dial(&legion.socket).await;
+    let as_session = Actor::from_caller(Some(Caller { deployment: deployment.clone(), position: OPERATOR.into() }), Via::Mcp);
+    send(&mut session, &Envelope::new(as_session, Subject::default(), Body::Action(Action::EventsWatch {}))).await;
+    let (_, refused) = next_result(&mut session).await;
+    assert!(error_of(&refused).contains("watch everything"), "{refused:?}");
+
+    let note = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: "not for the session".into(), answers: None };
+    legion.send(Command::Post { deployment, entry: note }).await;
+    let anything_more = tokio::time::timeout(QUIET_WAIT, next_envelope(&mut session)).await;
+    assert!(anything_more.is_err(), "a refused watcher got {anything_more:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
