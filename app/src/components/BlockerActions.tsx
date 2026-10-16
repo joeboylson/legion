@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import type { Command } from '@/generated/Command'
+import type { Action } from '@/generated/Action'
 import type { Escalation, EscalationKind } from '@/lib/escalations'
 import { askFor } from '@/lib/legion'
 import { cn } from '@/lib/utils'
@@ -71,15 +71,12 @@ export function BlockerActions({ blocker }: { blocker: Escalation }) {
     try {
       const { press, message } = choice
       if (press !== undefined) {
-        const command: Command =
-          'input' in press
-            ? { type: 'input', deployment: deploymentId, position, text: press.input }
-            : { type: 'key', deployment: deploymentId, position, key: press.key }
-        await askFor('done', command)
+        const action: Action = 'input' in press ? { name: 'session.input', data: { text: press.input } } : { name: 'session.key', data: { key: press.key } }
+        await askFor('done', action, { deployment: deploymentId, position })
       }
       if (message !== undefined) {
-        const entry = { kind: 'message' as const, mission: blocker.mission ?? null, to: position, text: message(blocker), answers: null }
-        await askFor('entry', { type: 'post', deployment: deploymentId, entry })
+        const entry = { kind: 'message' as const, to: position, text: message(blocker), answers: null }
+        await askFor('entry', { name: 'entry.post', data: entry }, { deployment: deploymentId, mission: blocker.mission ?? null })
       }
       setIsWaiting(true)
     } catch (error) {

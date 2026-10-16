@@ -1,8 +1,9 @@
 // Every action the app can take, the same ones and in the same order as the
 // legion command: one per command and action word, each a list of steps.
 
-import type { Command } from '@/generated/Command'
+import type { Action as LegionAction } from '@/generated/Action'
 import type { Mission } from '@/generated/Mission'
+import type { Subject } from '@/generated/Subject'
 import type { DeploymentSnapshot } from '@/lib/escalations'
 import { askFor, askLegion } from '@/lib/legion'
 import { missionTail, NO_PIPELINE, pipelineLabel } from '@/lib/format'
@@ -37,8 +38,8 @@ const SWITCHES: readonly Choice[] = [
 const KEYS: readonly Choice[] = ['enter', 'esc', 'up', 'down', 'tab'].map(key => ({ value: key, label: key }))
 const GOING: readonly Mission['status'][] = ['started', 'handed_off', 'blocked']
 
-const send = async (command: Command, done: string): Promise<string> => {
-  const reply = await askLegion(command)
+const send = async (action: LegionAction, about: Partial<Subject>, done: string): Promise<string> => {
+  const reply = await askLegion(action, about)
   return reply.type === 'text' ? reply.text : done
 }
 
@@ -164,14 +165,14 @@ const startDeployment = async (answers: Answers, sources: Sources): Promise<stri
   const isEveryone = answers.route !== NO_PIPELINE || team.length === detail.operators.filter(operator => operator.problem === null).length
   const name = textOf(answers.name).trim()
   const teamName = `${name || 'team'}-team`
-  if (!isEveryone) await askLegion({ type: 'pipeline_add', folder, name: teamName, operators: [...team], in_order: false })
-  const { deployment } = await askFor('deployment', { type: 'deployment_start', folder, pipeline: isEveryone ? textOf(answers.route) : teamName, name: name || null })
+  if (!isEveryone) await askLegion({ name: 'pipeline.add', data: { name: teamName, operators: [...team], in_order: false } }, { folder })
+  const { deployment } = await askFor('deployment', { name: 'deployment.start', data: { pipeline: isEveryone ? textOf(answers.route) : teamName, name: name || null } }, { folder })
   sources.goTo.deploymentPart(deployment.id, 'operators')
   return deployment.id
 }
 
 const post = (deployment: string, kind: 'paused' | 'resumed' | 'answer' | 'message', text: string, extra: { mission?: string; to?: string; answers?: number } = {}) =>
-  askLegion({ type: 'post', deployment, entry: { kind, mission: extra.mission ?? null, to: extra.to ?? null, text, answers: extra.answers ?? null } })
+  askLegion({ name: 'entry.post', data: { kind, to: extra.to ?? null, text, answers: extra.answers ?? null } }, { deployment, mission: extra.mission ?? null })
 
 export const ACTIONS: readonly Action[] = [
   // Folders: `legion setup`.
@@ -182,7 +183,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['app'],
     steps: [{ key: 'path', kind: 'text', prompt: 'The folder’s full path', placeholder: '/Users/you/code/app' }],
     run: async (answers, sources) => {
-      const { folder, created_setup } = await askFor('folder', { type: 'folder_add', path: textOf(answers.path).trim() })
+      const { folder, created_setup } = await askFor('folder', { name: 'folder.add', data: {} }, { folder: textOf(answers.path).trim() })
       sources.goTo.folder(folder.path)
       return created_setup ? `Set up .legion/ in ${folder.name}; commit it so others get it.` : `Added ${folder.name}.`
     },
@@ -198,7 +199,7 @@ export const ACTIONS: readonly Action[] = [
       { key: 'mode', kind: 'pick', prompt: 'Which permission mode should sessions start in?', empty: '', choices: () => [{ value: KEEP, label: 'Leave it' }, ...PERMISSION_MODES] },
     ],
     run: (answers, sources) =>
-      send({ type: 'settings_set', folder: folderPath(answers, sources), check: textOf(answers.check), permission_mode: answers.mode === KEEP ? null : textOf(answers.mode) }, 'Saved.'),
+      send({ name: 'settings.set', data: { check: textOf(answers.check), permission_mode: answers.mode === KEEP ? null : textOf(answers.mode) } }, { folder: folderPath(answers, sources) }, 'Saved.'),
   },
   {
     id: 'folder.remove',
@@ -207,7 +208,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['folder'],
     isDestructive: true,
     steps: [folderStep(), confirmStep('Remove it; its setup, missions and log stay on disk')],
-    run: (answers, sources) => send({ type: 'folder_remove', folder: folderPath(answers, sources) }, 'Removed.'),
+    run: (answers, sources) => send({ name: 'folder.remove', data: {} }, { folder: folderPath(answers, sources) }, 'Removed.'),
   },
   // Operators.
   {
@@ -227,8 +228,8 @@ export const ACTIONS: readonly Action[] = [
       const name = textOf(answers.name).trim()
       const limit = Number.parseInt(textOf(answers.copies), 10)
       if (!Number.isInteger(limit) || limit < 1) throw new Error(`${textOf(answers.copies)} isn't a number of copies`)
-      await askLegion({ type: 'operator_add', folder, name, definition: textOf(answers.definition), limit: limit === 1 ? null : limit })
-      if (answers.model !== 'default') await askLegion({ type: 'operator_set', folder, name, limit: null, model: textOf(answers.model), permission_mode: null })
+      await askLegion({ name: 'operator.add', data: { name, definition: textOf(answers.definition), limit: limit === 1 ? null : limit } }, { folder })
+      if (answers.model !== 'default') await askLegion({ name: 'operator.set', data: { name, limit: null, model: textOf(answers.model), permission_mode: null } }, { folder })
       return `Added ${name}; deployments with no pipeline have it from now on.`
     },
   },
@@ -247,7 +248,7 @@ export const ACTIONS: readonly Action[] = [
         initial: async (answers, sources) => (await sources.folderDetail(folderPath(answers, sources))).operators.find(operator => operator.name === answers.operator)?.definition ?? '',
       },
     ],
-    run: (answers, sources) => send({ type: 'operator_define', folder: folderPath(answers, sources), name: textOf(answers.operator), definition: textOf(answers.definition) }, 'Saved.'),
+    run: (answers, sources) => send({ name: 'operator.define', data: { name: textOf(answers.operator), definition: textOf(answers.definition) } }, { folder: folderPath(answers, sources) }, 'Saved.'),
   },
   {
     id: 'operator.settings',
@@ -270,7 +271,8 @@ export const ACTIONS: readonly Action[] = [
       const limit = Number.parseInt(textOf(answers.copies), 10)
       if (!Number.isInteger(limit) || limit < 1) return Promise.reject(new Error(`${textOf(answers.copies)} isn't a number of copies`))
       return send(
-        { type: 'operator_set', folder: folderPath(answers, sources), name: textOf(answers.operator), limit, model: textOf(answers.model), permission_mode: answers.mode === KEEP ? null : textOf(answers.mode) },
+        { name: 'operator.set', data: { name: textOf(answers.operator), limit, model: textOf(answers.model), permission_mode: answers.mode === KEEP ? null : textOf(answers.mode) } },
+        { folder: folderPath(answers, sources) },
         'Saved.',
       )
     },
@@ -282,7 +284,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['operator'],
     isDestructive: true,
     steps: [folderStep(), operatorStep, confirmStep('Remove it and its definition')],
-    run: (answers, sources) => send({ type: 'operator_remove', folder: folderPath(answers, sources), name: textOf(answers.operator) }, 'Removed.'),
+    run: (answers, sources) => send({ name: 'operator.remove', data: { name: textOf(answers.operator) } }, { folder: folderPath(answers, sources) }, 'Removed.'),
   },
   // Pipelines.
   {
@@ -309,7 +311,7 @@ export const ACTIONS: readonly Action[] = [
     run: (answers, sources) => {
       const isInOrder = answers.route === 'in-order'
       const operators = [...listOf(isInOrder ? answers.steps : answers.team)]
-      return send({ type: 'pipeline_add', folder: folderPath(answers, sources), name: textOf(answers.name).trim(), operators, in_order: isInOrder }, 'Added.')
+      return send({ name: 'pipeline.add', data: { name: textOf(answers.name).trim(), operators, in_order: isInOrder } }, { folder: folderPath(answers, sources) }, 'Added.')
     },
   },
   {
@@ -327,7 +329,7 @@ export const ACTIONS: readonly Action[] = [
         initial: async (answers, sources) => (await sources.folderDetail(folderPath(answers, sources))).pipelines.find(pipeline => pipeline.name === answers.pipeline)?.file_text ?? '',
       },
     ],
-    run: (answers, sources) => send({ type: 'pipeline_write', folder: folderPath(answers, sources), name: textOf(answers.pipeline), text: textOf(answers.text) }, 'Saved.'),
+    run: (answers, sources) => send({ name: 'pipeline.edit', data: { name: textOf(answers.pipeline), text: textOf(answers.text) } }, { folder: folderPath(answers, sources) }, 'Saved.'),
   },
   {
     id: 'pipeline.remove',
@@ -336,7 +338,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['pipeline'],
     isDestructive: true,
     steps: [folderStep(), filePipelineStep, confirmStep('Remove it')],
-    run: (answers, sources) => send({ type: 'pipeline_remove', folder: folderPath(answers, sources), name: textOf(answers.pipeline) }, 'Removed.'),
+    run: (answers, sources) => send({ name: 'pipeline.remove', data: { name: textOf(answers.pipeline) } }, { folder: folderPath(answers, sources) }, 'Removed.'),
   },
   // Deployments: `legion deployment`.
   {
@@ -356,7 +358,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Rename a deployment',
     subjects: ['deployment'],
     steps: [deploymentStep(), { key: 'name', kind: 'text', prompt: 'Its new name', initial: (answers, sources) => snapshotOf(sources, textOf(answers.deployment))?.deployment.name ?? '' }],
-    run: (answers) => send({ type: 'deployment_rename', deployment: textOf(answers.deployment), name: textOf(answers.name).trim() }, 'Renamed.'),
+    run: (answers) => send({ name: 'deployment.rename', data: { name: textOf(answers.name).trim() } }, { deployment: textOf(answers.deployment) }, 'Renamed.'),
   },
   {
     id: 'deployment.repipe',
@@ -378,7 +380,7 @@ export const ACTIONS: readonly Action[] = [
         },
       },
     ],
-    run: (answers) => send({ type: 'deployment_repipe', deployment: textOf(answers.deployment), pipeline: textOf(answers.pipeline) }, 'Moved; its commander hears the new team shortly.'),
+    run: (answers) => send({ name: 'deployment.repipe', data: { pipeline: textOf(answers.pipeline) } }, { deployment: textOf(answers.deployment) }, 'Moved; its commander hears the new team shortly.'),
   },
   {
     id: 'deployment.stop',
@@ -389,7 +391,7 @@ export const ACTIONS: readonly Action[] = [
     run: async (answers, sources) => {
       const deployment = textOf(answers.deployment)
       const sessions = snapshotOf(sources, deployment)?.sessions ?? []
-      await Promise.all(sessions.map(session => askLegion({ type: 'session_stop', deployment, position: session.position })))
+      await Promise.all(sessions.map(session => askLegion({ name: 'session.stop', data: {} }, { deployment, position: session.position })))
       return 'Stopped.'
     },
   },
@@ -399,7 +401,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Start a stopped deployment again',
     subjects: ['deployment'],
     steps: [deploymentStep(snapshot => snapshot.sessions.length === 0)],
-    run: (answers) => send({ type: 'session_start', deployment: textOf(answers.deployment), operator: COMMANDER, mission: null, part: null }, 'Its commander is starting.'),
+    run: (answers) => send({ name: 'session.start', data: { operator: COMMANDER, prompt: null } }, { deployment: textOf(answers.deployment) }, 'Its commander is starting.'),
   },
   {
     id: 'deployment.close',
@@ -408,7 +410,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['deployment'],
     isDestructive: true,
     steps: [deploymentStep(), confirmStep('Close it; every session ends for good')],
-    run: (answers) => send({ type: 'deployment_close', deployment: textOf(answers.deployment) }, 'Closed.'),
+    run: (answers) => send({ name: 'deployment.close', data: {} }, { deployment: textOf(answers.deployment) }, 'Closed.'),
   },
   {
     id: 'deployment.reopen',
@@ -417,7 +419,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['closedDeployment', 'folder'],
     steps: [closedDeploymentStep],
     run: async (answers, sources) => {
-      const { deployment } = await askFor('deployment', { type: 'deployment_reopen', deployment: textOf(answers.deployment) })
+      const { deployment } = await askFor('deployment', { name: 'deployment.reopen', data: {} }, { deployment: textOf(answers.deployment) })
       sources.goTo.deploymentPart(deployment.id, 'operators')
       return `Reopened ${deployment.name}; its commander is starting.`
     },
@@ -429,7 +431,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['closedDeployment'],
     isDestructive: true,
     steps: [closedDeploymentStep, confirmStep('Delete it for good: its log, missions and checkouts go; its branches stay in git')],
-    run: (answers) => send({ type: 'deployment_delete', deployment: textOf(answers.deployment) }, 'Deleted.'),
+    run: (answers) => send({ name: 'deployment.delete', data: {} }, { deployment: textOf(answers.deployment) }, 'Deleted.'),
   },
   {
     id: 'deployment.permissions',
@@ -445,7 +447,7 @@ export const ACTIONS: readonly Action[] = [
       const isSwitch = (value: string): value is 'off' | 'ask' | 'free' => SWITCHES.some(choice => choice.value === value)
       const [sendSwitch, receiveSwitch] = [textOf(answers.send), textOf(answers.receive)]
       if (!isSwitch(sendSwitch) || !isSwitch(receiveSwitch)) throw new Error('pick off, ask or free')
-      await askLegion({ type: 'channel_switch', deployment: textOf(answers.deployment), send: sendSwitch, receive: receiveSwitch })
+      await askLegion({ name: 'channel.switch', data: { send: sendSwitch, receive: receiveSwitch } }, { deployment: textOf(answers.deployment) })
       return 'Saved.'
     },
   },
@@ -469,7 +471,7 @@ export const ACTIONS: readonly Action[] = [
     ],
     run: async (answers, sources) => {
       const deployment = isNew(answers) ? await startDeployment(answers, sources) : textOf(answers.deployment)
-      const reply = await askFor('missions', { type: 'mission_add', deployment, title: textOf(answers.title).trim(), body: textOf(answers.body) })
+      const reply = await askFor('missions', { name: 'mission.add', data: { title: textOf(answers.title).trim(), body: textOf(answers.body) } }, { deployment })
       const added = reply.missions[0]
       if (added !== undefined) sources.goTo.mission(deployment, added.id)
       return added === undefined ? 'Added.' : `Added mission #${missionTail(added.id)}.`
@@ -503,7 +505,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Mark a mission done',
     subjects: ['mission'],
     steps: [deploymentStep(), missionStep('Every mission is done already.', mission => mission.status !== 'done'), longText('why', 'Why is it done?', 'The checker handed off to done and it was missed.')],
-    run: (answers) => send({ type: 'mission_mark_done', deployment: textOf(answers.deployment), mission: textOf(answers.mission), why: textOf(answers.why) }, 'Marked done and finished.'),
+    run: (answers) => send({ name: 'mission.done', data: { why: textOf(answers.why) } }, { deployment: textOf(answers.deployment), mission: textOf(answers.mission) }, 'Marked done and finished.'),
   },
   {
     id: 'mission.finish',
@@ -511,7 +513,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Finish a done mission',
     subjects: ['mission'],
     steps: [deploymentStep(), missionStep('No mission is done yet.', mission => mission.status === 'done')],
-    run: (answers) => send({ type: 'mission_finish', deployment: textOf(answers.deployment), mission: textOf(answers.mission) }, 'Finished.'),
+    run: (answers) => send({ name: 'mission.finish', data: {} }, { deployment: textOf(answers.deployment), mission: textOf(answers.mission) }, 'Finished.'),
   },
   // Talking to the team: `legion answer` and `legion send`.
   {
@@ -562,7 +564,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['session'],
     isDestructive: true,
     steps: [deploymentStep(snapshot => snapshot.sessions.length > 0), positionStep('Stop which session?'), confirmStep('Stop it')],
-    run: (answers) => send({ type: 'session_stop', deployment: textOf(answers.deployment), position: textOf(answers.position) }, 'Stopped.'),
+    run: (answers) => send({ name: 'session.stop', data: {} }, { deployment: textOf(answers.deployment), position: textOf(answers.position) }, 'Stopped.'),
   },
   {
     id: 'session.key',
@@ -570,7 +572,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Press a key in a session',
     subjects: ['session'],
     steps: [deploymentStep(snapshot => snapshot.sessions.length > 0), positionStep('Which session?'), { key: 'key', kind: 'pick', prompt: 'Press which key?', empty: '', choices: () => [...KEYS] }],
-    run: (answers) => send({ type: 'key', deployment: textOf(answers.deployment), position: textOf(answers.position), key: textOf(answers.key) }, 'Pressed.'),
+    run: (answers) => send({ name: 'session.key', data: { key: textOf(answers.key) } }, { deployment: textOf(answers.deployment), position: textOf(answers.position) }, 'Pressed.'),
   },
   // Channels.
   {
@@ -585,7 +587,7 @@ export const ACTIONS: readonly Action[] = [
     run: (answers) => {
       const port = Number.parseInt(textOf(answers.port), 10)
       if (!Number.isInteger(port)) return Promise.reject(new Error(`${textOf(answers.port)} isn't a port`))
-      return send({ type: 'channel_open', port, key: textOf(answers.key).trim() || null }, 'Hosting.')
+      return send({ name: 'channel.open', data: { port, key: textOf(answers.key).trim() || null } }, {}, 'Hosting.')
     },
   },
   {
@@ -595,7 +597,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['channel'],
     isDestructive: true,
     steps: [confirmStep('Stop hosting; its subscribers are cut off')],
-    run: () => send({ type: 'channel_close' }, 'Stopped hosting.'),
+    run: () => send({ name: 'channel.close', data: {} }, {}, 'Stopped hosting.'),
   },
   {
     id: 'channel.subscribe',
@@ -606,7 +608,7 @@ export const ACTIONS: readonly Action[] = [
       { key: 'address', kind: 'text', prompt: 'The channel’s address', placeholder: 'spark.tailb50373.ts.net:4620' },
       { key: 'key', kind: 'text', prompt: 'Its key' },
     ],
-    run: (answers) => send({ type: 'channel_subscribe', address: textOf(answers.address).trim(), key: textOf(answers.key).trim() }, 'Subscribed.'),
+    run: (answers) => send({ name: 'channel.subscribe', data: { address: textOf(answers.address).trim(), key: textOf(answers.key).trim() } }, {}, 'Subscribed.'),
   },
   {
     id: 'channel.unsubscribe',
@@ -622,7 +624,7 @@ export const ACTIONS: readonly Action[] = [
         choices: (_, sources) => (sources.channels?.subscriptions ?? []).map(subscription => ({ value: subscription.address, label: subscription.address, hint: subscription.is_up ? 'up' : 'down' })),
       },
     ],
-    run: (answers) => send({ type: 'channel_unsubscribe', address: textOf(answers.address) }, 'Unsubscribed.'),
+    run: (answers) => send({ name: 'channel.unsubscribe', data: { address: textOf(answers.address) } }, {}, 'Unsubscribed.'),
   },
 ]
 

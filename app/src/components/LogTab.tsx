@@ -13,7 +13,7 @@ export function LogTab({ deploymentId, changeCount }: { deploymentId: string; ch
   const [problem, setProblem] = useState<string>()
 
   useEffect(() => {
-    askFor('entries', { type: 'log', deployment: deploymentId, filter: ALL_ENTRIES })
+    askFor('entries', { name: 'log.read', data: { filter: ALL_ENTRIES } }, { deployment: deploymentId })
       .then(reply => {
         setEntries(reply.entries)
         setProblem(undefined)

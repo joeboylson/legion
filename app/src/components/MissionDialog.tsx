@@ -30,14 +30,14 @@ function MissionContent({ mission, changeCount }: { mission: Mission; changeCoun
   // Read again on every change, so its way grows as it moves.
   useEffect(() => {
     const filter = { mission: mission.id, position: null, kinds: null, since_ms: null, open_questions: false }
-    askFor('entries', { type: 'log', deployment: mission.deployment, filter })
+    askFor('entries', { name: 'log.read', data: { filter } }, { deployment: mission.deployment })
       .then(reply => setPath(missionPath(reply.entries)))
       .catch(() => setPath([]))
   }, [mission.deployment, mission.id, changeCount])
 
   // Read each time it opens: its parts merge as the work goes on.
   useEffect(() => {
-    askFor('mission', { type: 'mission_read', deployment: mission.deployment, mission: mission.id })
+    askFor('mission', { name: 'mission.read', data: {} }, { deployment: mission.deployment, mission: mission.id })
       .then(reply => {
         setBody(reply.body)
         // A legiond older than parts sends none.

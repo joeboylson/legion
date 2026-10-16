@@ -3,54 +3,58 @@
 // asks to watch, every event. It comes back by itself when legiond
 // restarts, so the tab can stay open.
 
-import type { Event } from '@/generated/Event'
+import type { Envelope } from '@/generated/Envelope'
 import type { Reply } from '@/generated/Reply'
-import type { Request } from '@/generated/Request'
-import type { ServerMessage } from '@/generated/ServerMessage'
 
+import { actionEnvelope, isEvent, isResult, replyOf, type EventEnvelope } from './envelopes'
 import type { LegionConnection, StopListening } from './legion-connection'
 
 // The same wait as the window's back end.
 const RECONNECT_DELAY_MS = 2000
 // Owned by legiond (WEBSOCKET_ROUTE).
 const WEBSOCKET_PATH = '/ws'
-const WATCH_REQUEST_ID = 'watch'
+// legiond takes everything from a browser tab as from the web, whatever it says.
+const BROWSER_VIA = 'web'
 
 type Waiting = { resolve: (reply: Reply) => void; reject: (problem: Error) => void }
 
 // The connection is I/O and its state lives here, shared by every screen.
 const waiting = new Map<string, Waiting>()
-const eventHandlers = new Set<(event: Event) => void>()
+const eventHandlers = new Set<(event: EventEnvelope) => void>()
 const connectionHandlers = new Set<(isConnected: boolean) => void>()
 let opening: Promise<WebSocket> | undefined
-let requestCount = 0
 
 export const socketAddress = (pageLocation: Pick<Location, 'host'>): string => `ws://${pageLocation.host}${WEBSOCKET_PATH}`
 
-// Settles the request a reply answers; events go to every listener.
-export const handleServerMessage = (message: ServerMessage): void => {
-  if (message.type === 'event') return eventHandlers.forEach(handle => handle(message.event))
-  const request = waiting.get(message.id)
+// Settles the action a result answers; events go to every listener. The
+// actions Legion takes on its own are sent too, and need nothing here.
+export const handleEnvelope = (envelope: Envelope): void => {
+  if (isEvent(envelope)) return eventHandlers.forEach(handle => handle(envelope))
+  if (!isResult(envelope) || envelope.reply_to === null) return
+  const request = waiting.get(envelope.reply_to)
   if (request === undefined) return
-  waiting.delete(message.id)
-  if ('ok' in message) return request.resolve(message.ok)
-  request.reject(new Error(message.error))
+  waiting.delete(envelope.reply_to)
+  try {
+    request.resolve(replyOf(envelope))
+  } catch (problem) {
+    request.reject(problem as Error)
+  }
 }
 
 const tellConnection = (isConnected: boolean) => connectionHandlers.forEach(handle => handle(isConnected))
 
-const send = (socket: WebSocket, request: Request) => socket.send(JSON.stringify(request))
+const send = (socket: WebSocket, envelope: Envelope) => socket.send(JSON.stringify(envelope))
 
 const connect = (): Promise<WebSocket> => {
   if (opening !== undefined) return opening
   opening = new Promise((resolve, reject) => {
     const socket = new WebSocket(socketAddress(window.location))
     socket.onopen = () => {
-      send(socket, { id: WATCH_REQUEST_ID, command: { type: 'watch' } })
+      send(socket, actionEnvelope({ name: 'events.watch', data: {} }, {}, BROWSER_VIA))
       tellConnection(true)
       resolve(socket)
     }
-    socket.onmessage = message => handleServerMessage(JSON.parse(String(message.data)) as ServerMessage)
+    socket.onmessage = message => handleEnvelope(JSON.parse(String(message.data)) as Envelope)
     socket.onclose = () => {
       opening = undefined
       const lost = [...waiting.values()]
@@ -71,12 +75,11 @@ const listenTo = <Handler>(handlers: Set<Handler>, handle: Handler): Promise<Sto
 }
 
 export const browserConnection: LegionConnection = {
-  ask: async command => {
+  via: BROWSER_VIA,
+  ask: async envelope => {
     const socket = await connect()
-    requestCount += 1
-    const id = String(requestCount)
-    const reply = new Promise<Reply>((resolve, reject) => waiting.set(id, { resolve, reject }))
-    send(socket, { id, command })
+    const reply = new Promise<Reply>((resolve, reject) => waiting.set(envelope.id, { resolve, reject }))
+    send(socket, envelope)
     return reply
   },
   onEvent: handle => listenTo(eventHandlers, handle),

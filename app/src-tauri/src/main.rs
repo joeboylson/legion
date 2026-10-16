@@ -1,5 +1,5 @@
-//! The Legion app's back end: passes the screen's requests to legiond, and
-//! streams legiond's events back to the screen. Both connections come back
+//! The Legion app's back end: passes the screen's action envelopes to
+//! legiond as they are, and streams legiond's events back to the screen. Both connections come back
 //! by themselves when legiond restarts.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use legion_client::Client;
-use legion_proto::{Command, Event, Reply, ServerMessage, Via};
+use legion_proto::{Action, Body, Envelope, Reply, Subject, Via};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
@@ -84,13 +84,13 @@ fn save_snapshot(page: String, layout: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn legion_request(command: Command, connection: tauri::State<'_, RequestConnection>) -> Result<Reply, String> {
+async fn legion_request(envelope: Envelope, connection: tauri::State<'_, RequestConnection>) -> Result<Reply, String> {
     let mut held = connection.0.lock().await;
     if held.is_none() {
         *held = Some(Client::connect().await?.via(Via::App));
     }
     let client = held.as_mut().ok_or("not connected to legiond")?;
-    let outcome = client.ask(command).await;
+    let outcome = client.ask_envelope(envelope).await;
     if outcome.is_err() {
         // Reconnect next time, in case legiond restarted.
         *held = None;
@@ -104,11 +104,12 @@ async fn stream_events(app: AppHandle) {
     loop {
         let watched = async {
             let mut client = Client::connect().await?.via(Via::App);
-            client.ask(Command::Watch).await?;
+            client.ask_action(Action::EventsWatch {}, Subject::default()).await?;
             app.emit(CONNECTION_CHANNEL, true).map_err(|error| error.to_string())?;
             loop {
-                if let ServerMessage::Event { event } = client.next_message().await? {
-                    app.emit::<Event>(EVENT_CHANNEL, event).map_err(|error| error.to_string())?;
+                let envelope = client.next_envelope().await?;
+                if matches!(envelope.body, Body::Event(_)) {
+                    app.emit::<Envelope>(EVENT_CHANNEL, envelope).map_err(|error| error.to_string())?;
                 }
             }
             #[allow(unreachable_code)]

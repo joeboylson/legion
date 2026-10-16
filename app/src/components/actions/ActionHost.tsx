@@ -103,7 +103,7 @@ export function ActionDialog({ state, sources, here }: ActionDialogProps) {
       folderDetail: path => {
         const known = details.current.get(path)
         if (known !== undefined) return known
-        const loading = askFor('folder_detail', { type: 'folder_read', folder: path }).then(reply => reply.detail)
+        const loading = askFor('folder_detail', { name: 'folder.read', data: {} }, { folder: path }).then(reply => reply.detail)
         details.current.set(path, loading)
         return loading
       },

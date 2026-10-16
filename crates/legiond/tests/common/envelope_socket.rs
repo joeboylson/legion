@@ -12,10 +12,27 @@ use tokio::{
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
 pub const ENVELOPE_WAIT_LIMIT: Duration = Duration::from_secs(40);
+const WEB_POLL_GAP: Duration = Duration::from_millis(100);
 
 pub async fn dial(socket: &Path) -> WebSocketStream<UnixStream> {
     let stream = UnixStream::connect(socket).await.unwrap();
     tokio_tungstenite::client_async("ws://legiond/ws", stream).await.unwrap().0
+}
+
+/// legiond binds its web address a moment after its socket.
+pub async fn dial_web(port: u16) -> WebSocketStream<impl AsyncRead + AsyncWrite + Unpin> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Ok((websocket, _)) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws")).await {
+            return websocket;
+        }
+        assert!(started.elapsed() < ENVELOPE_WAIT_LIMIT, "the web address never answered");
+        tokio::time::sleep(WEB_POLL_GAP).await;
+    }
+}
+
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 pub async fn send_text<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut WebSocketStream<S>, text: String) {

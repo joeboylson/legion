@@ -145,8 +145,8 @@ function SwitchSelect({ deploymentId, direction, value }: { deploymentId: string
   const [problem, setProblem] = useState<string>()
   const change = (next: string) => {
     if (!isChannelSwitch(next)) return
-    const command = { type: 'channel_switch', deployment: deploymentId, send: null, receive: null, [direction]: next } as const
-    askFor('channels', command)
+    const switches = { send: null, receive: null, [direction]: next }
+    askFor('channels', { name: 'channel.switch', data: switches }, { deployment: deploymentId })
       .then(() => setProblem(undefined))
       .catch((error: unknown) => setProblem(String(error)))
   }
@@ -262,7 +262,7 @@ export function ChannelsPage({ channels, changeCount }: { channels?: Channels; c
 
   // Read again on every change: a new log entry is one.
   useEffect(() => {
-    askFor('channel_log', { type: 'channel_log', limit: LOG_LIMIT })
+    askFor('channel_log', { name: 'channel.log', data: { limit: LOG_LIMIT } })
       .then(reply => {
         setEntries(reply.entries)
         setProblem(undefined)

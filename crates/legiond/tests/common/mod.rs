@@ -23,7 +23,7 @@ use legion_client::Client;
 use legion_proto::{Caller, Command, MissionId, Reply, SessionInfo};
 
 pub const OPERATOR: &str = "echoer";
-const PIPELINE: &str = "solo";
+pub const PIPELINE: &str = "solo";
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 const POLL_GAP: Duration = Duration::from_millis(100);
 /// Set by the shell, the terminal or macOS, not by Legion, and different per

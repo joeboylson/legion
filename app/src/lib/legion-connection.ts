@@ -1,15 +1,19 @@
 // How the screens reach legiond, whichever way the app runs: in its Tauri
 // window, or in a browser tab served by legiond itself.
 
-import type { Command } from '@/generated/Command'
-import type { Event } from '@/generated/Event'
+import type { Envelope } from '@/generated/Envelope'
 import type { Reply } from '@/generated/Reply'
+import type { Via } from '@/generated/Via'
+
+import type { EventEnvelope } from './envelopes'
 
 export type StopListening = () => void
 
 export type LegionConnection = {
-  ask: (command: Command) => Promise<Reply>
-  onEvent: (handle: (event: Event) => void) => Promise<StopListening>
+  // How this connection's actions reach legiond.
+  via: Via
+  ask: (action: Envelope) => Promise<Reply>
+  onEvent: (handle: (event: EventEnvelope) => void) => Promise<StopListening>
   onConnectionChange: (handle: (isConnected: boolean) => void) => Promise<StopListening>
 }
 

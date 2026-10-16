@@ -8,36 +8,17 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    envelope_socket::{dial, first_envelope, from_admin, next_envelope, next_result, send, send_text, watch},
+    envelope_socket::{dial, dial_web, first_envelope, free_port, from_admin, next_envelope, next_result, send, send_text, watch},
     ThrowawayLegion, OPERATOR,
 };
 use legion_proto::{Action, ActionResult, Actor, ActorKind, Body, Caller, Command, Entry, EntryKind, Envelope, EventBody, NewEntry, Outcome, Reply, Subject, Via};
 use serde_json::json;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio_tungstenite::WebSocketStream;
 
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
-const POLL_GAP: Duration = Duration::from_millis(100);
 /// Long enough for an event to arrive if one were going to.
 const QUIET_WAIT: Duration = Duration::from_secs(2);
 const DROPPED_TITLE: &str = "Dropped in the inbox";
 const INBOX_FOLDER_NAME: &str = "inbox";
-
-/// legiond binds its web address a moment after its socket.
-async fn dial_web(port: u16) -> WebSocketStream<impl AsyncRead + AsyncWrite + Unpin> {
-    let started = std::time::Instant::now();
-    loop {
-        if let Ok((websocket, _)) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws")).await {
-            return websocket;
-        }
-        assert!(started.elapsed() < WAIT_LIMIT, "the web address never answered");
-        tokio::time::sleep(POLL_GAP).await;
-    }
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
 
 fn error_of(result: &ActionResult) -> &str {
     match &result.outcome {

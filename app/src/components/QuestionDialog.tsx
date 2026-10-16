@@ -36,7 +36,7 @@ function QuestionContent({ question, onClose, onDismiss }: QuestionContentProps)
 
   useEffect(() => {
     if (question.mission === undefined) return
-    askFor('mission', { type: 'mission_read', deployment: question.deploymentId, mission: question.mission })
+    askFor('mission', { name: 'mission.read', data: {} }, { deployment: question.deploymentId, mission: question.mission })
       .then(reply => setMissionText(reply.body))
       .catch((error: unknown) => setMissionText(`Couldn't read the mission: ${String(error)}`))
   }, [question.deploymentId, question.mission])
@@ -46,8 +46,8 @@ function QuestionContent({ question, onClose, onDismiss }: QuestionContentProps)
     setIsSending(true)
     setProblem(undefined)
     try {
-      const entry = { kind: 'answer' as const, mission: null, to: null, text: answer.trim(), answers: question.questionId }
-      await askLegion({ type: 'post', deployment: question.deploymentId, entry })
+      const entry = { kind: 'answer' as const, to: null, text: answer.trim(), answers: question.questionId }
+      await askLegion({ name: 'entry.post', data: entry }, { deployment: question.deploymentId })
       onClose()
     } catch (error) {
       setProblem(String(error))

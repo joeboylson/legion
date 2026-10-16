@@ -98,7 +98,7 @@ export function FolderPage({ folderPath, tab, onTabChange, changeCount, onOpenDe
   const [problem, setProblem] = useState<string>()
 
   useEffect(() => {
-    askFor('folder_detail', { type: 'folder_read', folder: folderPath })
+    askFor('folder_detail', { name: 'folder.read', data: {} }, { folder: folderPath })
       .then(reply => {
         setDetail(reply.detail)
         setProblem(undefined)

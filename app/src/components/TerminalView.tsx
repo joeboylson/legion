@@ -51,14 +51,14 @@ export function TerminalView({ deploymentId, position }: TerminalViewProps) {
     terminal.attachCustomWheelEventHandler(() => false)
     terminal.focus()
     const typing = terminal.onData(text => {
-      void askLegion({ type: 'input', deployment: deploymentId, position, text })
+      void askLegion({ name: 'session.input', data: { text } }, { deployment: deploymentId, position })
     })
     let lastDrawn = ''
     let isStopped = false
     const redraw = async () => {
       if (isStopped) return
       try {
-        const { ansi, history: earlier } = await askFor('screen', { type: 'screen', deployment: deploymentId, position })
+        const { ansi, history: earlier } = await askFor('screen', { name: 'session.screen', data: {} }, { deployment: deploymentId, position })
         // Closed while it was asking: nothing left to draw on.
         if (isStopped) return
         // Drawn straight in, like the terminal. New lines keep the view at

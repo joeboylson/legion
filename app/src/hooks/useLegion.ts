@@ -31,7 +31,7 @@ export type LegionData = {
 type Pipelines = ReadonlyMap<string, ReadonlyMap<string, PipelineDetail>>
 
 const loadPipelines = async (folderPaths: readonly string[]): Promise<Pipelines> => {
-  const details = await Promise.all(folderPaths.map(folder => askFor('folder_detail', { type: 'folder_read', folder })))
+  const details = await Promise.all(folderPaths.map(folder => askFor('folder_detail', { name: 'folder.read', data: {} }, { folder })))
   return new Map(details.map(({ detail }) => [detail.folder.path, new Map(detail.pipelines.map(pipeline => [pipeline.name, pipeline]))]))
 }
 
@@ -46,18 +46,14 @@ const loadDeploymentSnapshot = async (
   // Closed: its missions, and the questions left unanswered when it closed,
   // are still worth reading; its suggestions went to a commander that's gone.
   const [missionsReply, questionsReply, suggestionsReply] = await Promise.all([
-    askFor('missions', { type: 'mission_list', deployment: deployment.id }),
-    askFor('entries', {
-      type: 'log',
-      deployment: deployment.id,
-      filter: { mission: null, position: null, kinds: null, since_ms: null, open_questions: true },
-    }),
+    askFor('missions', { name: 'mission.list', data: {} }, { deployment: deployment.id }),
+    askFor('entries', { name: 'log.read', data: { filter: { mission: null, position: null, kinds: null, since_ms: null, open_questions: true } } }, { deployment: deployment.id }),
     isOpen
-      ? askFor('entries', {
-          type: 'log',
-          deployment: deployment.id,
-          filter: { mission: null, position: null, kinds: ['suggestion'], since_ms: null, open_questions: false },
-        })
+      ? askFor(
+          'entries',
+          { name: 'log.read', data: { filter: { mission: null, position: null, kinds: ['suggestion'], since_ms: null, open_questions: false } } },
+          { deployment: deployment.id },
+        )
       : { entries: [] },
   ])
   return {
@@ -77,7 +73,7 @@ const CHANNELS_WAIT_MS = 2000
 
 const loadChannels = (): Promise<Channels | undefined> =>
   Promise.race([
-    askFor('channels', { type: 'channel_status' })
+    askFor('channels', { name: 'channel.status', data: {} })
       .then(reply => reply.channels)
       .catch(() => undefined),
     new Promise<undefined>(resolve => window.setTimeout(() => resolve(undefined), CHANNELS_WAIT_MS)),
@@ -85,9 +81,9 @@ const loadChannels = (): Promise<Channels | undefined> =>
 
 const loadEverything = async (): Promise<{ folders: Folder[]; snapshots: DeploymentSnapshot[]; channels?: Channels }> => {
   const [foldersReply, deploymentsReply, sessionsReply, channels] = await Promise.all([
-    askFor('folders', { type: 'folder_list' }),
-    askFor('deployments', { type: 'deployment_list', folder: null }),
-    askFor('sessions', { type: 'session_list', deployment: null }),
+    askFor('folders', { name: 'folder.list', data: {} }),
+    askFor('deployments', { name: 'deployment.list', data: {} }),
+    askFor('sessions', { name: 'session.list', data: {} }),
     loadChannels(),
   ])
   const pipelines = await loadPipelines([...new Set(deploymentsReply.deployments.map(deployment => deployment.folder))])

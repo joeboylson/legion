@@ -108,6 +108,12 @@ impl Client {
     /// Like `ask`, for an action and what it's about.
     pub async fn ask_action(&mut self, action: Action, subject: Subject) -> Result<Reply, String> {
         let envelope = self.envelope_for(action, subject);
+        self.ask_envelope(envelope).await
+    }
+
+    /// Sends an action envelope someone else made, as it is: the app's,
+    /// which mints its own IDs. legiond decides who it's from.
+    pub async fn ask_envelope(&mut self, envelope: Envelope) -> Result<Reply, String> {
         self.try_ask(&envelope).await.map_err(|failure| match failure {
             Failure::Dropped(reason) | Failure::Refused(reason) => reason,
         })

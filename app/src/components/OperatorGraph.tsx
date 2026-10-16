@@ -315,14 +315,14 @@ export function OperatorGraph({ deploymentId, roster, steps, pipelineOrder, onOp
   useEffect(() => {
     const stop = onLegionEvent(event => {
       const cy = graph.current
-      if (event.type !== 'entry' || event.entry.deployment !== deploymentId || cy === undefined) return
+      if (event.name !== 'entry.added' || event.data.entry.deployment !== deploymentId || cy === undefined) return
       const positions = new Set(
         cy
           .nodes()
           .not('.packet, .group')
           .map(node => node.id()),
       )
-      const route = routeOf(event.entry, positions)
+      const route = routeOf(event.data.entry, positions)
       if (route !== undefined) showMessage(cy, route.from, route.to)
     })
     return () => void stop.then(unlisten => unlisten())
