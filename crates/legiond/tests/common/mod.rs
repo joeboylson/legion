@@ -5,6 +5,8 @@
 // Each test file uses its own share of these.
 #![allow(dead_code)]
 
+pub mod envelope_socket;
+
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -39,6 +41,15 @@ pub fn addon_folder() -> PathBuf {
 
 pub fn binary_folder() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_legiond")).parent().unwrap().to_path_buf()
+}
+
+async fn raw_http(socket: &Path, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    reply
 }
 
 fn run(program: &str, arguments: &[&str], folder: &Path) {
@@ -159,6 +170,31 @@ impl ThrowawayLegion {
     pub async fn sessions(&mut self, deployment: &str) -> Vec<SessionInfo> {
         let Reply::Sessions { sessions } = self.send(Command::SessionList { deployment: Some(deployment.into()) }).await else { panic!("no sessions") };
         sessions
+    }
+
+    /// The ID legiond gave the session at `position`, as its add-on knows it.
+    pub fn addon_session_of(&self, position: &str) -> String {
+        let record = self.record_of(position);
+        record.lines().find_map(|line| line.strip_prefix("env: LEGION_ADDON_SESSION=")).unwrap().to_string()
+    }
+
+    /// Posts what an add-on would about its session; legiond's answer.
+    pub async fn report_addon_state(&self, session: &str, report: &serde_json::Value) -> String {
+        let body = report.to_string();
+        let request = format!("POST /sessions/{session}/state HTTP/1.1\r\nHost: legiond\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        raw_http(&self.socket, &request).await
+    }
+
+    /// What the add-on's inbox hands the session.
+    pub async fn take_addon_inbox(&self, session: &str) -> String {
+        raw_http(&self.socket, &format!("GET /sessions/{session}/inbox HTTP/1.1\r\nHost: legiond\r\nConnection: close\r\n\r\n")).await
+    }
+
+    /// Ends the fake session at `position` as if it had quit by itself.
+    pub fn end_session_by_itself(&self, position: &str) {
+        let path = self.out.join(format!("{position}.pid"));
+        let pid = wait_for(|| std::fs::read_to_string(&path).ok().filter(|text| text.ends_with('\n')));
+        run("kill", &[pid.trim()], &self.home);
     }
 
     /// What the fake wrote when it started as `position`.

@@ -324,9 +324,15 @@ pub enum Action {
     MissionSplit { parts: Vec<String> },
     #[serde(rename = "part.finish")]
     PartFinish { note: String },
-    /// Starts an operator, or the commander; `subject.mission` and `subject.part` say on what.
+    /// Starts an operator, or the commander; `subject.mission` and `subject.part` say on what,
+    /// and `subject.position` the name to take when it's free.
     #[serde(rename = "session.start")]
-    SessionStart { operator: String },
+    SessionStart {
+        operator: String,
+        /// Replaces the usual first prompt, as when Legion starts a session again. Only Legion sets it.
+        #[serde(default)]
+        prompt: Option<String>,
+    },
     #[serde(rename = "session.stop")]
     SessionStop {},
     #[serde(rename = "session.list")]

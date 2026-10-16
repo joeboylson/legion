@@ -4,14 +4,18 @@
 //! tells the commander once every part is in. Parts aren't missions: the
 //! mission still moves through the pipeline as one.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use legion_proto::{EntryKind, MissionId, NewEntry, Part, Reply, COMMANDER, LEGION};
+use legion_proto::{EntryKind, MissionId, NewEntry, Part, Reply, COMMANDER};
 use legion_store::PartCheckout;
 
 use crate::{
     constants::{PART_REMOVED_REASON, WORKTREES_FOLDER_NAME},
     daemon::Daemon,
+    door::Cause,
     git::{create_part_worktree, is_git_repo, merge_branch, remove_worktree, MergeOutcome},
 };
 
@@ -57,7 +61,7 @@ pub fn part_clash_message(mission: &MissionId, part: u32, mission_branch: &str, 
 }
 
 impl Daemon {
-    pub fn split_mission(&self, deployment_key: &str, mission: &MissionId, briefs: &[String]) -> Result<Reply, String> {
+    pub fn split_mission(&self, deployment_key: &str, mission: &MissionId, briefs: &[String], cause: Cause) -> Result<Reply, String> {
         let (deployment_id, parts) = {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
@@ -90,13 +94,13 @@ impl Daemon {
             (deployment.id, parts)
         };
         let note = NewEntry { kind: EntryKind::Note, mission: Some(mission.clone().into()), to: None, text: split_note(mission, &parts), answers: None };
-        self.post_entry(&deployment_id, COMMANDER, note)?;
+        self.write_entry(Some(cause), &deployment_id, COMMANDER, note)?;
         Ok(Reply::Parts { parts })
     }
 
     /// Merges a done part into its mission. A clash goes back to whoever
     /// did the part; once every part is in, the commander hears.
-    pub fn finish_part(&self, deployment_key: &str, reporter: &str, mission: &MissionId, number: u32, note: &str) -> Result<Reply, String> {
+    pub fn finish_part(self: &Arc<Self>, deployment_key: &str, reporter: &str, mission: &MissionId, number: u32, note: &str, cause: Cause) -> Result<Reply, String> {
         let (deployment_id, outcome, is_last, mission_branch) = {
             let mut guard = self.state.lock().unwrap();
             let state = &mut *guard;
@@ -128,17 +132,17 @@ impl Daemon {
             MergeOutcome::Merged => {
                 let text = format!("part {number} merged into mission {}: {note}", mission.tail());
                 let merged = NewEntry { kind: EntryKind::Note, mission: Some(mission.clone().into()), to: None, text, answers: None };
-                let entry = self.post_entry(&deployment_id, reporter, merged)?;
+                let entry = self.write_entry(Some(cause), &deployment_id, reporter, merged)?;
                 if is_last {
                     let all_in = NewEntry { kind: EntryKind::Message, mission: Some(mission.clone().into()), to: Some(COMMANDER.into()), text: all_merged_message(mission), answers: None };
-                    self.post_entry(&deployment_id, LEGION, all_in)?;
+                    self.post_as_legion(&deployment_id, all_in, Some(cause))?;
                 }
                 Ok(Reply::Entry { entry })
             }
             MergeOutcome::Clash { files } => {
                 let text = part_clash_message(mission, number, &mission_branch, &files);
                 let back = NewEntry { kind: EntryKind::Message, mission: Some(mission.clone().into()), to: Some(reporter.into()), text, answers: None };
-                Ok(Reply::Entry { entry: self.post_entry(&deployment_id, LEGION, back)? })
+                Ok(Reply::Entry { entry: self.post_as_legion(&deployment_id, back, Some(cause))? })
             }
         }
     }

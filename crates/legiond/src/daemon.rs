@@ -137,31 +137,12 @@ impl Daemon {
 
     pub fn announce_session(&self, info: &SessionInfo) {
         let subject = Subject { deployment: Some(info.deployment.clone()), mission: info.mission.clone().map(String::from), part: info.part, position: Some(info.position.clone()), ..Subject::default() };
-        self.events.send(EventBody::SessionChanged { session: info.clone() }, subject);
-    }
-
-    /// Adds an entry to a deployment's log and tells everyone watching.
-    pub fn post_entry(&self, deployment_id: &str, author: &str, entry: NewEntry) -> Result<Entry, String> {
-        let added = {
-            let state = self.state.lock().unwrap();
-            state.deployment_store(deployment_id)?.add_entry(deployment_id, author, &entry)?
-        };
-        let subject = Subject { deployment: Some(added.deployment.clone()), mission: added.mission.clone().map(String::from), ..Subject::default() };
-        self.events.send(EventBody::EntryAdded { entry: added.clone() }, subject);
-        Ok(added)
-    }
-
-    /// For entries Legion writes on its own, where no caller is waiting to
-    /// hear about a failure: the only place left to say so is legiond's output.
-    pub fn post_legion_entry(&self, deployment_id: &str, entry: NewEntry) {
-        if let Err(error) = self.post_entry(deployment_id, LEGION, entry) {
-            eprintln!("{LEGION}d: {error}");
-        }
+        self.events.send(EventBody::SessionChanged { session: info.clone() }, subject, None);
     }
 
     /// The add-on reporting what its session is doing. False when legiond
     /// doesn't know the session.
-    pub fn record_activity(&self, session_id: &str, report: ActivityReport) -> bool {
+    pub fn record_activity(self: &Arc<Self>, session_id: &str, report: ActivityReport) -> bool {
         let change = {
             let mut state = self.state.lock().unwrap();
             let Some(session) = state.sessions.get_mut(session_id) else { return false };
@@ -216,7 +197,7 @@ impl Daemon {
         self.announce_session(&info);
         if let Some((kind, text)) = logged {
             let entry = NewEntry { kind, mission: info.mission.clone().map(String::from), to: Some(HUMAN.into()), text, answers: None };
-            if let Err(error) = self.post_entry(&info.deployment, &info.position, entry) {
+            if let Err(error) = self.write_entry(None, &info.deployment, &info.position, entry) {
                 eprintln!("{LEGION}d: {error}");
             }
         }
@@ -233,17 +214,15 @@ impl Daemon {
         true
     }
 
-    fn ask_for_handover_note(&self, info: &SessionInfo, percent: u8, clear_at: u8) {
+    fn ask_for_handover_note(self: &Arc<Self>, info: &SessionInfo, percent: u8, clear_at: u8) {
         let text = note_request(&info.position, info.mission.as_ref(), percent, clear_at);
         let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission.clone().map(String::from), to: Some(info.position.clone()), text, answers: None };
-        if let Err(error) = self.post_entry(&info.deployment, LEGION, entry) {
-            eprintln!("{LEGION}d: {error}");
-        }
+        self.post_as_legion(&info.deployment, entry, None).ok();
     }
 
     /// Ends a session that has written its handoff note; handle_session_end
     /// starts its position again.
-    pub fn end_for_fresh_start(&self, session_id: &str) {
+    pub fn end_for_fresh_start(self: &Arc<Self>, session_id: &str) {
         let mut state = self.state.lock().unwrap();
         let Some(session) = state.sessions.get_mut(session_id) else { return };
         let was_wrapped_up_mid_turn = session.wrap_up.is_some();
@@ -254,14 +233,14 @@ impl Daemon {
         drop(state);
         if was_wrapped_up_mid_turn {
             let text = format!("{position} ended its turn after being asked to wrap up: handing over to a fresh conversation");
-            self.post_legion_entry(&deployment, NewEntry { kind: legion_proto::EntryKind::Activity, mission, to: None, text, answers: None });
+            self.post_as_legion(&deployment, NewEntry { kind: legion_proto::EntryKind::Activity, mission, to: None, text, answers: None }, None).ok();
         }
     }
 
     /// An operator that ends a turn without reporting anything through its
     /// tools may have left a question or a result on its screen, which no
     /// one reads. Pass what it wrote to the commander.
-    fn forward_unreported_turn(&self, info: &SessionInfo, turn_started_ms: i64, answer: &str) {
+    fn forward_unreported_turn(self: &Arc<Self>, info: &SessionInfo, turn_started_ms: i64, answer: &str) {
         let reported_kinds = {
             let state = self.state.lock().unwrap();
             let Ok(store) = state.deployment_store(&info.deployment) else { return };
@@ -276,9 +255,7 @@ impl Daemon {
         };
         let Some(text) = unreported_turn_message(&info.position, &reported_kinds, answer) else { return };
         let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission.clone().map(String::from), to: Some(legion_proto::COMMANDER.into()), text, answers: None };
-        if let Err(error) = self.post_entry(&info.deployment, LEGION, entry) {
-            eprintln!("{LEGION}d: {error}");
-        }
+        self.post_as_legion(&info.deployment, entry, None).ok();
     }
 
     /// What the add-on hands its session: entries addressed to its position

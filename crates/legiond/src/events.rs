@@ -3,6 +3,7 @@
 
 use legion_proto::{Actor, Body, Envelope, EventBody, Subject};
 use tokio::sync::broadcast;
+use ulid::Ulid;
 
 use crate::constants::{EVENT_BUFFER_SIZE, UNKNOWN_MACHINE_NAME};
 
@@ -32,9 +33,17 @@ impl Events {
         self.sender.subscribe()
     }
 
-    pub fn send(&self, event: EventBody, subject: Subject) {
+    /// Tells watchers what happened because of `cause`; the event's ID.
+    pub fn send(&self, event: EventBody, subject: Subject, cause: Option<Ulid>) -> Ulid {
+        let envelope = Envelope { cause, ..Envelope::new(self.legion_actor(), subject, Body::Event(event)) };
+        let id = envelope.id;
+        self.send_envelope(envelope);
+        id
+    }
+
+    pub fn send_envelope(&self, envelope: Envelope) {
         // No one watching is fine.
-        let _ = self.sender.send(Envelope::new(self.legion_actor(), subject, Body::Event(event)));
+        let _ = self.sender.send(envelope);
     }
 }
 

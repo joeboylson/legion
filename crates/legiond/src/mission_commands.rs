@@ -1,12 +1,13 @@
 //! Creating, reading and finishing missions.
 
-use std::fs;
+use std::{fs, sync::Arc};
 
-use legion_proto::{EntryKind, MissionId, MissionStatus, NewEntry, Reply, COMMANDER, HUMAN, LEGION, STRATEGIST};
+use legion_proto::{EntryKind, MissionId, MissionStatus, NewEntry, Reply, COMMANDER, HUMAN, STRATEGIST};
 
 use crate::{
     constants::MISSIONS_FOLDER_NAME,
     daemon::Daemon,
+    door::Cause,
     git::{finish_mission_branch, FinishOutcome},
     ids::new_mission_id,
     naming::mission_slug,
@@ -70,7 +71,7 @@ pub fn marked_done_entry(mission: &MissionId, by: &str, why: &str) -> NewEntry {
 }
 
 impl Daemon {
-    pub fn add_mission(&self, deployment_key: &str, title: &str, body: &str) -> Result<Reply, String> {
+    pub fn add_mission(&self, deployment_key: &str, title: &str, body: &str, cause: Cause) -> Result<Reply, String> {
         let (deployment_id, mission_id) = {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
@@ -83,7 +84,7 @@ impl Daemon {
             (deployment.id, mission_id)
         };
         let added = NewEntry { kind: EntryKind::MissionAdded, mission: Some(mission_id.clone().into()), to: Some(COMMANDER.into()), text: title.to_string(), answers: None };
-        self.post_entry(&deployment_id, HUMAN, added)?;
+        self.write_entry(Some(cause), &deployment_id, HUMAN, added)?;
         let state = self.state.lock().unwrap();
         Ok(Reply::Missions { missions: vec![state.deployment_store(&deployment_id)?.mission(&deployment_id, &mission_id)?] })
     }
@@ -106,7 +107,7 @@ impl Daemon {
 
     /// For a mission whose operator never reported it done: logs who marked it
     /// and why, then finishes it the same way as the finish command.
-    pub fn mark_mission_done(&self, deployment_key: &str, by: &str, mission_id: &MissionId, why: &str) -> Result<Reply, String> {
+    pub fn mark_mission_done(self: &Arc<Self>, deployment_key: &str, by: &str, mission_id: &MissionId, why: &str, cause: Cause) -> Result<Reply, String> {
         let deployment_id = {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
@@ -116,11 +117,11 @@ impl Daemon {
             }
             deployment.id.clone()
         };
-        self.post_entry(&deployment_id, by, marked_done_entry(mission_id, by, why))?;
-        self.finish_mission(&deployment_id, mission_id)
+        self.write_entry(Some(cause), &deployment_id, by, marked_done_entry(mission_id, by, why))?;
+        self.finish_mission(&deployment_id, mission_id, cause)
     }
 
-    pub fn finish_mission(&self, deployment_key: &str, mission_id: &MissionId) -> Result<Reply, String> {
+    pub fn finish_mission(self: &Arc<Self>, deployment_key: &str, mission_id: &MissionId, cause: Cause) -> Result<Reply, String> {
         let (deployment_id, entry, has_strategist) = {
             let mut guard = self.state.lock().unwrap();
             // Through one borrow, so its folders and sessions can be used apart.
@@ -156,10 +157,10 @@ impl Daemon {
             }
             (deployment.id, entry, has_strategist)
         };
-        let finished = self.post_entry(&deployment_id, LEGION, entry)?;
+        let finished = self.post_as_legion(&deployment_id, entry, Some(cause))?;
         if has_strategist {
             let request = NewEntry { kind: EntryKind::Message, mission: Some(mission_id.clone().into()), to: Some(STRATEGIST.into()), text: postmortem_request(mission_id), answers: None };
-            self.post_entry(&deployment_id, LEGION, request)?;
+            self.post_as_legion(&deployment_id, request, Some(cause))?;
         }
         Ok(Reply::Entry { entry: finished })
     }

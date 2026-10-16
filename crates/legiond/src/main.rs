@@ -30,6 +30,7 @@ mod git;
 mod harness;
 mod ids;
 mod lean_prompt;
+mod legion_actions;
 mod log_commands;
 mod machine_settings;
 mod mission_commands;

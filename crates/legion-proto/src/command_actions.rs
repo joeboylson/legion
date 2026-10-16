@@ -54,7 +54,7 @@ pub fn action_from_command(command: Command) -> (Action, Subject) {
         Command::MissionMarkDone { deployment, mission, why } => (Action::MissionDone { why }, on_mission(deployment, mission)),
         Command::MissionSplit { deployment, mission, parts } => (Action::MissionSplit { parts }, on_mission(deployment, mission)),
         Command::PartFinish { deployment, mission, part, note } => (Action::PartFinish { note }, Subject { part: Some(part), ..on_mission(deployment, mission) }),
-        Command::SessionStart { deployment, operator, mission, part } => (Action::SessionStart { operator }, Subject { mission, part, ..in_deployment(deployment) }),
+        Command::SessionStart { deployment, operator, mission, part } => (Action::SessionStart { operator, prompt: None }, Subject { mission, part, ..in_deployment(deployment) }),
         Command::SessionStop { deployment, position } => (Action::SessionStop {}, at_position(deployment, position)),
         Command::SessionList { deployment } => (Action::SessionList {}, Subject { deployment, ..Subject::default() }),
         Command::Screen { deployment, position } => (Action::SessionScreen {}, at_position(deployment, position)),

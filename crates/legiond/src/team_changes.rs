@@ -2,9 +2,9 @@
 //! someone changes the pipeline or an operator while it runs, Legion tells
 //! it the new ones, so it doesn't route by what it started with.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
-use legion_proto::{EntryKind, NewEntry, COMMANDER, LEGION};
+use legion_proto::{EntryKind, NewEntry, COMMANDER};
 
 use crate::{
     constants::DEFAULT_OPERATOR_COPY_LIMIT,
@@ -60,7 +60,7 @@ impl Daemon {
     }
 
     /// Tells each running commander about changes to its pipeline or operators, once each.
-    pub fn tell_commanders_about_team_changes(&self) {
+    pub fn tell_commanders_about_team_changes(self: &Arc<Self>) {
         let messages: Vec<(String, String)> = {
             let mut guard = self.state.lock().unwrap();
             let state = &mut *guard;
@@ -79,9 +79,7 @@ impl Daemon {
         };
         messages.into_iter().for_each(|(deployment_id, text)| {
             let entry = NewEntry { kind: EntryKind::Message, mission: None, to: Some(COMMANDER.into()), text, answers: None };
-            if let Err(error) = self.post_entry(&deployment_id, LEGION, entry) {
-                eprintln!("{LEGION}d: {error}");
-            }
+            self.post_as_legion(&deployment_id, entry, None).ok();
         });
     }
 }

@@ -57,7 +57,7 @@ impl Daemon {
         }).collect();
         changed_setups(last, &now).into_iter().for_each(|folder| {
             let subject = Subject { folder: Some(folder.to_string_lossy().into_owned()), ..Subject::default() };
-            self.events.send(EventBody::SetupChanged {}, subject);
+            self.events.send(EventBody::SetupChanged {}, subject, None);
         });
         now
     }

@@ -17,6 +17,8 @@ out="$FAKE_HARNESS_OUT/${LEGION_POSITION:-unknown}.txt"
   fi
 } > "$out.part"
 mv "$out.part" "$out"
+# Its process ID, so a test can end it as if it quit by itself.
+echo $$ > "$FAKE_HARNESS_OUT/${LEGION_POSITION:-unknown}.pid"
 # A file named slow-exit in the out folder makes it take a second to go once told to.
 if [ -e "$FAKE_HARNESS_OUT/slow-exit" ]; then
   trap 'sleep 1; exit 0' HUP TERM INT

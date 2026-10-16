@@ -4,12 +4,12 @@
 
 use std::{collections::HashMap, sync::{atomic::Ordering, Arc}, time::Duration};
 
-use legion_proto::{role_of_position, EntryKind, LogFilter, MissionId, NewEntry, Role, COMMANDER, HUMAN, LEGION, STRATEGIST};
+use legion_proto::{role_of_position, Action, EntryKind, LogFilter, MissionId, NewEntry, Role, Subject, COMMANDER, HUMAN, LEGION, STRATEGIST};
 use legion_store::{ended_text, now_ms, LEGIOND_STOPPED_REASON};
 
 use crate::{
     stalled_work::{stall_reminder, stalls, works_on_mission, MissionView, Stall},
-    session_commands::{is_busy, StartRequest},
+    session_commands::is_busy,
     setup::{read_operator, read_pipeline},
     check_ins::{check_in_request, is_check_in_due},
     context_handover::{fresh_start_prompt, HandoverPhase},
@@ -85,7 +85,7 @@ impl Daemon {
         // Said in the log so the next session of the position carries over what this one hadn't taken.
         let cut_off_by_shutdown = self.is_shutting_down.load(Ordering::SeqCst).then_some(LEGIOND_STOPPED_REASON);
         let ended_text = ended_text(&session.position, session.stopped_because.as_deref().or(cut_off_by_shutdown), how_it_ended);
-        self.post_legion_entry(&session.deployment, entry(EntryKind::SessionEnded, Some(&session.position), session.mission.as_ref(), ended_text));
+        self.post_as_legion(&session.deployment, entry(EntryKind::SessionEnded, Some(&session.position), session.mission.as_ref(), ended_text), None).ok();
         let is_deployment_open = self.state.lock().unwrap().find_open_deployment(&session.deployment).is_ok();
         if restarts_fresh(session.handover, session.stopped_because.as_deref(), is_deployment_open) {
             return self.start_fresh(session);
@@ -97,7 +97,7 @@ impl Daemon {
         if session.position != COMMANDER {
             let holding = session.mission.as_ref().map(|mission| format!(" while holding mission {}", mission.tail())).unwrap_or_default();
             let text = format!("{}'s session ended by itself{holding}. Start it again if there's still work for it.", session.position);
-            self.post_legion_entry(&session.deployment, entry(EntryKind::Message, Some(COMMANDER), session.mission.as_ref(), text));
+            self.post_as_legion(&session.deployment, entry(EntryKind::Message, Some(COMMANDER), session.mission.as_ref(), text), None).ok();
             return;
         }
         let now = now_ms();
@@ -111,37 +111,39 @@ impl Daemon {
         };
         if !may_restart {
             let text = "the commander ended by itself again soon after a restart, so Legion left it down. Close the deployment and reopen it to bring it back: `legion deployment close`, then `legion deployment reopen`.";
-            self.post_legion_entry(&session.deployment, entry(EntryKind::Note, Some(HUMAN), None, text.into()));
+            self.post_as_legion(&session.deployment, entry(EntryKind::Note, Some(HUMAN), None, text.into()), None).ok();
             return;
         }
-        let restart_entry = match self.start_session(&session.deployment, COMMANDER, None, LEGION, Some(COMMANDER_RESTARTED_PROMPT.into())) {
+        let in_deployment = Subject { deployment: Some(session.deployment.clone()), ..Subject::default() };
+        let start_commander = Action::SessionStart { operator: COMMANDER.into(), prompt: Some(COMMANDER_RESTARTED_PROMPT.into()) };
+        let restart_entry = match self.act_as_legion(in_deployment, start_commander, None) {
             Ok(_) => entry(EntryKind::Note, None, None, "the commander ended by itself; Legion started it again".into()),
             Err(error) => entry(EntryKind::Note, Some(HUMAN), None, format!("the commander ended by itself, and starting it again failed: {error}")),
         };
-        self.post_legion_entry(&session.deployment, restart_entry);
+        self.post_as_legion(&session.deployment, restart_entry, None).ok();
     }
 
     /// Starts a position again, under the same name, after it handed over a full conversation.
     fn start_fresh(self: &Arc<Self>, session: &Session) {
         let mission = if session.position == COMMANDER { None } else { session.mission.as_ref() };
-        let request = StartRequest {
-            operator: operator_of_position(&session.position),
-            mission,
+        let subject = Subject {
+            deployment: Some(session.deployment.clone()),
+            mission: mission.map(|on| on.as_str().into()),
             part: session.part,
-            position: Some(&session.position),
-            starter: LEGION,
-            first_prompt: Some(fresh_start_prompt(mission)),
+            position: Some(session.position.clone()),
+            ..Subject::default()
         };
-        let fresh_entry = match self.start_session_on(&session.deployment, request) {
+        let start = Action::SessionStart { operator: operator_of_position(&session.position).into(), prompt: Some(fresh_start_prompt(mission)) };
+        let fresh_entry = match self.act_as_legion(subject, start, None) {
             Ok(_) => entry(EntryKind::Note, None, session.mission.as_ref(), format!("{}'s conversation was full; Legion started it again fresh", session.position)),
             Err(error) => entry(EntryKind::Note, Some(HUMAN), session.mission.as_ref(), format!("couldn't start {} again after its handover: {error}", session.position)),
         };
-        self.post_legion_entry(&session.deployment, fresh_entry);
+        self.post_as_legion(&session.deployment, fresh_entry, None).ok();
     }
 
     /// Tells the admin about sessions whose add-on hasn't reported in time,
     /// once each.
-    pub fn report_sessions_stuck_starting(&self) {
+    pub fn report_sessions_stuck_starting(self: &Arc<Self>) {
         let stuck: Vec<(legion_proto::SessionInfo, Option<MissionId>)> = {
             let mut state = self.state.lock().unwrap();
             state
@@ -156,13 +158,13 @@ impl Daemon {
         };
         stuck.into_iter().for_each(|(info, mission)| {
             self.announce_session(&info);
-            self.post_legion_entry(&info.deployment, entry(EntryKind::Note, Some(HUMAN), mission.as_ref(), stuck_starting_text(&info.position)));
+            self.post_as_legion(&info.deployment, entry(EntryKind::Note, Some(HUMAN), mission.as_ref(), stuck_starting_text(&info.position)), None).ok();
         });
     }
 
     /// Asks the commander to look in on each operator that has been working
     /// a long while.
-    pub fn ask_commander_to_check_in(&self) {
+    pub fn ask_commander_to_check_in(self: &Arc<Self>) {
         let now = now_ms();
         let due: Vec<(String, String, Option<MissionId>, i64)> = {
             let mut state = self.state.lock().unwrap();
@@ -179,12 +181,12 @@ impl Daemon {
                 .collect()
         };
         due.into_iter().for_each(|(deployment, position, mission, working_ms)| {
-            self.post_legion_entry(&deployment, entry(EntryKind::Message, Some(COMMANDER), mission.as_ref(), check_in_request(&position, mission.as_ref(), working_ms)));
+            self.post_as_legion(&deployment, entry(EntryKind::Message, Some(COMMANDER), mission.as_ref(), check_in_request(&position, mission.as_ref(), working_ms)), None).ok();
         });
     }
 
     /// Tells each idle commander about work it has lost track of, once each.
-    pub fn point_out_stalled_work(&self) {
+    pub fn point_out_stalled_work(self: &Arc<Self>) {
         let now = now_ms();
         let reminders: Vec<(String, String)> = {
             let mut state = self.state.lock().unwrap();
@@ -239,13 +241,13 @@ impl Daemon {
                 .collect()
         };
         reminders.into_iter().for_each(|(deployment_id, text)| {
-            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(COMMANDER), None, text));
+            self.post_as_legion(&deployment_id, entry(EntryKind::Message, Some(COMMANDER), None, text), None).ok();
         });
     }
 
     /// Refuses permission requests no one has answered in time, and tells
     /// the operator and the commander how to go on without them.
-    pub fn refuse_unanswered_permissions(&self) {
+    pub fn refuse_unanswered_permissions(self: &Arc<Self>) {
         let timeout_minutes = match self.machine_settings() {
             Ok(settings) => settings.permission_timeout_minutes,
             Err(error) => return eprintln!("{LEGION}d: {error}"),
@@ -270,8 +272,8 @@ impl Daemon {
         };
         refused.into_iter().for_each(|(deployment_id, position, mission, request)| {
             let (to_operator, to_commander) = refusal_messages(&position, timeout_minutes, &request);
-            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(&position), mission.as_ref(), to_operator));
-            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(COMMANDER), mission.as_ref(), to_commander));
+            self.post_as_legion(&deployment_id, entry(EntryKind::Message, Some(&position), mission.as_ref(), to_operator), None).ok();
+            self.post_as_legion(&deployment_id, entry(EntryKind::Message, Some(COMMANDER), mission.as_ref(), to_commander), None).ok();
         });
     }
 }

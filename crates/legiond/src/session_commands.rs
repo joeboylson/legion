@@ -13,6 +13,7 @@ use crate::{
     mission_parts::{part_first_prompt, part_instructions},
     constants::{STOPPED_ON_REQUEST_REASON, STRATEGIST_DISALLOWED_TOOLS, DEFAULT_OPERATOR_COPY_LIMIT, PROMPTS_FOLDER_NAME, MISSION_BRANCH_PREFIX, RECENT_POSTMORTEM_COUNT, WORKTREES_FOLDER_NAME},
     daemon::{Daemon, State},
+    door::Cause,
     entry_filter::briefing_history,
     git::{create_worktree, current_branch, is_git_repo},
     naming::{choose_position, copy_positions, idle_copy_to_free, mission_checkout_name, operator_of_position},
@@ -43,6 +44,8 @@ pub struct StartRequest<'a> {
     pub starter: &'a str,
     /// Replaces the usual first prompt, as when Legion restarts a session.
     pub first_prompt: Option<String>,
+    /// The action starting it.
+    pub cause: Cause,
 }
 
 /// A template session's files sit next to its prompt file: the tools
@@ -266,10 +269,9 @@ fn mission_working_folder(state: &State, folder_index: usize, deployment_id: &st
 }
 
 impl Daemon {
-    /// `first_prompt` replaces the usual one, as when Legion restarts a session.
     /// When every copy of an operator is taken and one is idle, ends that one
     /// so the new work can start. Its handoff note is in the log.
-    fn free_idle_copy(&self, deployment_key: &str, operator: &str, mission: Option<&MissionId>, part: Option<u32>) -> Result<(), String> {
+    fn free_idle_copy(self: &Arc<Self>, deployment_key: &str, operator: &str, mission: Option<&MissionId>, part: Option<u32>, cause: Cause) -> Result<(), String> {
         let freed = {
             let mut state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
@@ -308,28 +310,21 @@ impl Daemon {
         let held = info.mission.as_ref().map(|held_mission| format!(" on mission {}", held_mission.tail())).unwrap_or_default();
         let wanted = mission.map(|wanted_mission| format!(" on mission {}", wanted_mission.tail())).unwrap_or_default();
         let text = format!("{} was idle{held}, so Legion ended it to start {operator}{wanted}", info.position);
-        self.post_entry(&deployment_id, legion_proto::LEGION, NewEntry { kind: EntryKind::SessionEnded, mission: info.mission.map(String::from), to: Some(info.position.clone()), text, answers: None })?;
+        self.post_as_legion(&deployment_id, NewEntry { kind: EntryKind::SessionEnded, mission: info.mission.map(String::from), to: Some(info.position.clone()), text, answers: None }, Some(cause))?;
         Ok(())
     }
 
-    /// `first_prompt` replaces the usual one, as when Legion restarts a session.
-    pub fn start_session(
-        self: &Arc<Self>,
-        deployment_key: &str,
-        operator: &str,
-        mission: Option<&MissionId>,
-        starter: &str,
-        first_prompt: Option<String>,
-    ) -> Result<Reply, String> {
-        self.start_session_on(deployment_key, StartRequest { operator, mission, part: None, position: None, starter, first_prompt })
+    /// The admin starting a deployment's commander, as part of the action `cause`.
+    pub fn start_commander(self: &Arc<Self>, deployment_key: &str, cause: Cause) -> Result<Reply, String> {
+        self.start_session_on(deployment_key, StartRequest { operator: COMMANDER, mission: None, part: None, position: None, starter: legion_proto::HUMAN, first_prompt: None, cause })
     }
 
     pub fn start_session_on(self: &Arc<Self>, deployment_key: &str, request: StartRequest) -> Result<Reply, String> {
-        let StartRequest { operator, mission, part, starter, .. } = request;
+        let StartRequest { operator, mission, part, starter, cause, .. } = request;
         let max_busy_sessions = self.machine_settings()?.max_busy_sessions;
         let role = role_of_position(operator);
         if role == Role::Operator {
-            self.free_idle_copy(deployment_key, operator, mission, part)?;
+            self.free_idle_copy(deployment_key, operator, mission, part, cause)?;
         }
         let (spawn_request, commanders_team) = {
             let state = self.state.lock().unwrap();
@@ -392,7 +387,7 @@ impl Daemon {
             self.record_team_told_to_commander(&deployment_id, fingerprint);
         }
         let started = NewEntry { kind: EntryKind::SessionStarted, mission: mission.map(|started_on| started_on.as_str().into()), to: None, text: started_text(&position, mission, part, starter), answers: None };
-        self.post_entry(&deployment_id, &position, started)?;
+        self.write_entry(Some(cause), &deployment_id, &position, started)?;
         Ok(Reply::Session { session: info })
     }
 

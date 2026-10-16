@@ -168,7 +168,9 @@ impl Shared {
     /// Adds to the channel log, and tells everyone watching.
     fn note(&self, line: LogLine) {
         match self.log.record(line) {
-            Ok(entry) => self.events.send(EventBody::ChannelLogged { entry }, Subject::default()),
+            Ok(entry) => {
+                self.events.send(EventBody::ChannelLogged { entry }, Subject::default(), None);
+            }
             Err(error) => eprintln!("{LEGION}d: {error}"),
         }
     }
@@ -208,7 +210,7 @@ impl Shared {
         };
         team_lines.into_iter().for_each(|line| self.note(line));
         gone_notes.into_iter().for_each(|note| self.hand_over(note));
-        self.events.send(EventBody::ChannelsChanged { channels: self.status() }, Subject::default());
+        self.events.send(EventBody::ChannelsChanged { channels: self.status() }, Subject::default(), None);
     }
 
     /// Hands something to the deployments here, away from any lock or connection.

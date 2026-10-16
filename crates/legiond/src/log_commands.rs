@@ -1,15 +1,18 @@
 //! Adding to and reading the deployment log.
 
+use std::sync::Arc;
+
 use legion_proto::{EntryKind, LogFilter, MissionId, MissionStatus, NewEntry, Reply};
 
 use crate::{
     daemon::Daemon,
+    door::Cause,
     entry_routing::{copy_on_mission, route_entry, RoutingFacts},
     opencode_turn_end::ends_the_turn,
 };
 
 impl Daemon {
-    pub fn post_from_caller(&self, deployment_key: &str, author: &str, entry: NewEntry) -> Result<Reply, String> {
+    pub fn post_from_caller(self: &Arc<Self>, deployment_key: &str, author: &str, entry: NewEntry, cause: Cause) -> Result<Reply, String> {
         let mut unreachable = None;
         let (deployment_id, routed) = {
             let state = self.state.lock().unwrap();
@@ -57,12 +60,12 @@ impl Daemon {
         };
         if let Some((to, mission)) = unreachable {
             let note = format!("{author}'s message to {to} wasn't sent: {to} isn't running");
-            self.post_legion_entry(&deployment_id, NewEntry { kind: EntryKind::Note, mission: mission.map(String::from), to: None, text: note, answers: None });
+            self.post_as_legion(&deployment_id, NewEntry { kind: EntryKind::Note, mission: mission.map(String::from), to: None, text: note, answers: None }, Some(cause)).ok();
             return Err(format!("{to} isn't running: hand off to it instead, or ask the commander to start it"));
         }
-        let posted = self.post_entry(&deployment_id, author, routed)?;
+        let posted = self.write_entry(Some(cause), &deployment_id, author, routed)?;
         if let (EntryKind::Answer, Some(question)) = (posted.kind, posted.answers) {
-            self.settle_channel_hold(&deployment_id, question, &posted.text);
+            self.settle_channel_hold(&deployment_id, question, &posted.text, cause);
         }
         if ends_the_turn(posted.kind) {
             self.end_opencode_turn(&deployment_id, author);

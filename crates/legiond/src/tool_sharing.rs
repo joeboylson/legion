@@ -8,6 +8,7 @@ use legion_proto::{EntryKind, NewEntry, Reply};
 
 use crate::{
     daemon::Daemon,
+    door::Cause,
     git::{commit_paths, is_git_repo},
     shared_tools::{shared_tools, shared_tools_folder},
 };
@@ -48,7 +49,7 @@ impl Daemon {
         Ok(Reply::Text { text })
     }
 
-    pub fn share_tool(&self, deployment_key: &str, sharer: &str, file: &str, summary: &str) -> Result<Reply, String> {
+    pub fn share_tool(&self, deployment_key: &str, sharer: &str, file: &str, summary: &str, cause: Cause) -> Result<Reply, String> {
         let source = Path::new(file);
         if !source.is_absolute() || !source.is_file() {
             return Err(format!("{file} isn't a file given by its full path"));
@@ -75,7 +76,7 @@ impl Daemon {
         let text = tool_announcement(sharer, &shared_path, summary);
         others.into_iter().try_for_each(|position| {
             let entry = NewEntry { kind: EntryKind::Announcement, mission: None, to: Some(position), text: text.clone(), answers: None };
-            self.post_entry(&deployment_id, sharer, entry).map(|_| ())
+            self.write_entry(Some(cause), &deployment_id, sharer, entry).map(|_| ())
         })?;
         // Announced first so a failed commit never loses it.
         commit_result.map(|_| Reply::Done)

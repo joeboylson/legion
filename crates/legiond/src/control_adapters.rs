@@ -10,10 +10,10 @@ use std::{
 };
 
 use legion_control_folder::{dropped_mission_files, file_away, read_dropped_mission, DroppedMission, Filing};
-use legion_proto::{Action, ActionResult, Actor, ActorKind, Body, Envelope, Outcome, Subject, Via, NAME};
+use legion_proto::{Action, Actor, ActorKind, Body, Envelope, Subject, Via, NAME};
 use serde::{Deserialize, Serialize};
 
-use crate::{daemon::Daemon, setup::read_settings};
+use crate::{daemon::Daemon, legion_actions::reply_of, setup::read_settings};
 
 /// The folder adapter's name, as legion.json's `adapter` says it.
 const FOLDER_ADAPTER_NAME: &str = "folder";
@@ -60,11 +60,7 @@ impl Daemon {
         let actor = Actor { kind: ActorKind::Admin, machine: Some(self.events.machine().into()), deployment: None, position: None, via: Some(via) };
         let subject = Subject { deployment: Some(deployment_key.into()), ..Subject::default() };
         let action = Action::MissionAdd { title: mission.title, body: mission.body };
-        match self.act(Envelope::new(actor, subject, Body::Action(action))).body {
-            Body::Result(ActionResult { outcome: Outcome::Ok(_), .. }) => Ok(()),
-            Body::Result(ActionResult { outcome: Outcome::Error(error), .. }) => Err(error),
-            other => Err(format!("the door answered with a {}", other.type_name())),
-        }
+        reply_of(self.act(Envelope::new(actor, subject, Body::Action(action)))).map(|_| ())
     }
 }
 

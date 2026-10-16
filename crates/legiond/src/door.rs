@@ -4,10 +4,21 @@
 
 use std::sync::Arc;
 
-use legion_proto::{role_of_position, Action, ActionResult, Actor, ActorKind, Body, Caller, Envelope, LogFilter, MissionId, NewEntry, Outcome, Reply, Subject, ENVELOPE_VERSION, HUMAN};
+use legion_proto::{role_of_position, Action, ActionResult, Actor, ActorKind, Body, Caller, Entry, Envelope, EventBody, LogFilter, MissionId, NewEntry, Outcome, Reply, Subject, ENVELOPE_VERSION, HUMAN, LEGION};
 use ulid::Ulid;
 
 use crate::{access::session_action_targets, daemon::Daemon, session_commands::StartRequest};
+
+/// The action an entry is written because of. Only the door makes one, so
+/// every entry in a log traces back to an action that came through it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cause(Ulid);
+
+impl Cause {
+    pub fn id(self) -> Ulid {
+        self.0
+    }
+}
 
 /// What `subject` must name for an action, by the field's name.
 fn named<'a>(id: &'a Option<String>, field: &str) -> Result<&'a str, String> {
@@ -22,7 +33,7 @@ impl Daemon {
         let name = body.name();
         let outcome = match body {
             _ if v != ENVELOPE_VERSION => Err(format!("this legiond reads envelope version {ENVELOPE_VERSION}, not {v}")),
-            Body::Action(action) => self.take_action(&actor, &subject, action),
+            Body::Action(action) => self.take_action(&actor, &subject, action, Cause(id)),
             other => Err(format!("legiond takes actions, not {}s", other.type_name())),
         };
         self.result_of(name, Some(id), subject, outcome)
@@ -37,6 +48,18 @@ impl Daemon {
         Envelope::new(self.events.legion_actor(), subject, Body::Result(ActionResult { name, reply_to, outcome }))
     }
 
+    /// Adds an entry to a deployment's log and tells everyone watching, with
+    /// the action it was written because of.
+    pub fn write_entry(&self, cause: Option<Cause>, deployment_id: &str, author: &str, entry: NewEntry) -> Result<Entry, String> {
+        let added = {
+            let state = self.state.lock().unwrap();
+            state.deployment_store(deployment_id)?.add_entry(deployment_id, author, &entry)?
+        };
+        let subject = Subject { deployment: Some(added.deployment.clone()), mission: added.mission.clone().map(String::from), ..Subject::default() };
+        self.events.send(EventBody::EntryAdded { entry: added.clone() }, subject, cause.map(Cause::id));
+        Ok(added)
+    }
+
     /// Who the action is written as in the log, once its actor may take it.
     fn author_of(&self, actor: &Actor, action: &Action, subject: &Subject) -> Result<String, String> {
         match actor.kind {
@@ -46,7 +69,8 @@ impl Daemon {
                 self.check_session_may_act(&caller, action, subject)?;
                 Ok(caller.position)
             }
-            ActorKind::Legion | ActorKind::Remote => Err("only the admin and sessions take actions so far".into()),
+            ActorKind::Legion => Ok(LEGION.into()),
+            ActorKind::Remote => Err("only the admin, sessions and Legion take actions so far".into()),
         }
     }
 
@@ -63,7 +87,7 @@ impl Daemon {
         Ok(())
     }
 
-    fn take_action(self: &Arc<Self>, actor: &Actor, subject: &Subject, action: Action) -> Result<Reply, String> {
+    fn take_action(self: &Arc<Self>, actor: &Actor, subject: &Subject, action: Action, cause: Cause) -> Result<Reply, String> {
         let author = self.author_of(actor, &action, subject)?;
         let folder = || named(&subject.folder, "folder");
         let deployment = || named(&subject.deployment, "deployment");
@@ -85,24 +109,25 @@ impl Daemon {
             Action::OperatorDefine { name, definition } => self.define_operator_in_folder(folder()?, &name, &definition),
             Action::PipelineEdit { name, text } => self.write_pipeline_in_folder(folder()?, &name, &text),
             Action::PipelineRemove { name } => self.remove_pipeline_from_folder(folder()?, &name),
-            Action::DeploymentStart { pipeline, name } => self.start_deployment(folder()?, &pipeline, name),
+            Action::DeploymentStart { pipeline, name } => self.start_deployment(folder()?, &pipeline, name, cause),
             Action::DeploymentList {} => Ok(self.list_deployments(subject.folder.as_deref())),
-            Action::DeploymentClose {} => self.close_deployment(deployment()?),
-            Action::DeploymentRename { name } => self.rename_deployment(deployment()?, &name),
+            Action::DeploymentClose {} => self.close_deployment(deployment()?, cause),
+            Action::DeploymentRename { name } => self.rename_deployment(deployment()?, &name, cause),
             Action::DeploymentDelete {} => self.delete_deployment(deployment()?),
-            Action::DeploymentReopen {} => self.reopen_deployment(deployment()?),
-            Action::DeploymentRepipe { pipeline } => self.repipe_deployment(deployment()?, &pipeline),
-            Action::MissionAdd { title, body } => self.add_mission(deployment()?, &title, &body),
+            Action::DeploymentReopen {} => self.reopen_deployment(deployment()?, cause),
+            Action::DeploymentRepipe { pipeline } => self.repipe_deployment(deployment()?, &pipeline, cause),
+            Action::MissionAdd { title, body } => self.add_mission(deployment()?, &title, &body, cause),
             Action::MissionList {} => self.list_missions(deployment()?),
             Action::MissionRead {} => self.read_mission(deployment()?, &mission()?),
-            Action::MissionFinish {} => self.finish_mission(deployment()?, &mission()?),
-            Action::MissionDone { why } => self.mark_mission_done(deployment()?, &author, &mission()?, &why),
-            Action::MissionSplit { parts } => self.split_mission(deployment()?, &mission()?, &parts),
-            Action::PartFinish { note } => self.finish_part(deployment()?, &author, &mission()?, part()?, &note),
-            Action::SessionStart { operator } => {
+            Action::MissionFinish {} => self.finish_mission(deployment()?, &mission()?, cause),
+            Action::MissionDone { why } => self.mark_mission_done(deployment()?, &author, &mission()?, &why, cause),
+            Action::MissionSplit { parts } => self.split_mission(deployment()?, &mission()?, &parts, cause),
+            Action::PartFinish { note } => self.finish_part(deployment()?, &author, &mission()?, part()?, &note, cause),
+            Action::SessionStart { prompt: Some(_), .. } if actor.kind != ActorKind::Legion => Err("only Legion sets a session's first prompt".into()),
+            Action::SessionStart { operator, prompt } => {
                 let deployment = deployment()?;
                 let mission = subject.mission.as_deref().map(|key| self.resolve_mission(deployment, key)).transpose()?;
-                let request = StartRequest { operator: &operator, mission: mission.as_ref(), part: subject.part, position: None, starter: &author, first_prompt: None };
+                let request = StartRequest { operator: &operator, mission: mission.as_ref(), part: subject.part, position: subject.position.as_deref(), starter: &author, first_prompt: prompt, cause };
                 self.start_session_on(deployment, request)
             }
             Action::SessionStop {} => self.stop_session(deployment()?, position()?),
@@ -110,15 +135,20 @@ impl Daemon {
             Action::SessionScreen {} => self.read_screen(deployment()?, position()?),
             Action::SessionKey { key } => self.press_key(deployment()?, position()?, &key),
             Action::SessionInput { text } => self.type_input(deployment()?, position()?, &text),
-            Action::EntryPost { kind, to, text, answers } => self.post_from_caller(deployment()?, &author, NewEntry { kind, mission: subject.mission.clone(), to, text, answers }),
+            // Legion's own entries go in as written: it already names the full mission and who it's for.
+            Action::EntryPost { kind, to, text, answers } if actor.kind == ActorKind::Legion => {
+                let entry = NewEntry { kind, mission: subject.mission.clone(), to, text, answers };
+                self.write_entry(Some(cause), deployment()?, &author, entry).map(|entry| Reply::Entry { entry })
+            }
+            Action::EntryPost { kind, to, text, answers } => self.post_from_caller(deployment()?, &author, NewEntry { kind, mission: subject.mission.clone(), to, text, answers }, cause),
             Action::LogRead { filter } => {
                 let deployment = deployment()?;
                 let mission = filter.mission.as_ref().map(|key| self.resolve_mission(deployment, key)).transpose()?;
                 self.read_log(deployment, &LogFilter { mission: mission.map(String::from), ..filter })
             }
-            Action::ToolShare { file, summary } => self.share_tool(deployment()?, &author, &file, &summary),
+            Action::ToolShare { file, summary } => self.share_tool(deployment()?, &author, &file, &summary, cause),
             Action::ToolboxRead { tool } => self.read_toolbox(deployment()?, tool.as_deref()),
-            Action::CalloutAdd { text } => self.call_out(deployment()?, &author, &text),
+            Action::CalloutAdd { text } => self.call_out(deployment()?, &author, &text, cause),
             Action::CalloutList {} => self.list_callouts(deployment()?),
             Action::ChannelOpen { port, key } => self.channels.open(port, key).map(|channels| Reply::Channels { channels }),
             Action::ChannelClose {} => self.channels.close().map(|channels| Reply::Channels { channels }),
@@ -127,7 +157,7 @@ impl Daemon {
             Action::ChannelStatus {} => Ok(Reply::Channels { channels: self.channels.status() }),
             Action::ChannelDeployments {} => self.list_channel_deployments(deployment()?),
             Action::ChannelDescribe { text } => self.describe_on_channels(deployment()?, &text),
-            Action::ChannelSend { to, text } => self.send_on_channels(deployment()?, &to, &text),
+            Action::ChannelSend { to, text } => self.send_on_channels(deployment()?, &to, &text, cause),
             Action::ChannelSwitch { send, receive } => self.set_channel_switches(deployment()?, send, receive),
             Action::ChannelLog { limit } => Ok(Reply::ChannelLog { entries: self.channels.log(limit) }),
             unbuilt @ (Action::SessionReport { .. } | Action::HooksTrust {} | Action::HooksStatus {}) => Err(format!("legiond doesn't take {} yet", unbuilt.name())),

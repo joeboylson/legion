@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use legion_proto::{Activity, EntryKind, MissionStatus, NewEntry, COMMANDER, HUMAN, LEGION, STRATEGIST};
+use legion_proto::{Action, Activity, EntryKind, MissionStatus, NewEntry, Subject, COMMANDER, HUMAN, LEGION, STRATEGIST};
 use legion_store::now_ms;
 
 use crate::{
@@ -107,17 +107,23 @@ impl Daemon {
         };
         actions.into_iter().for_each(|(deployment_id, action)| {
             let outcome = match action {
-                StrategistAction::Start => self.start_session(&deployment_id, STRATEGIST, None, LEGION, None).map(|_| ()),
-                StrategistAction::Stop => self.stop_session(&deployment_id, STRATEGIST).map(|_| ()),
+                StrategistAction::Start => {
+                    let in_deployment = Subject { deployment: Some(deployment_id.clone()), ..Subject::default() };
+                    self.act_as_legion(in_deployment, Action::SessionStart { operator: STRATEGIST.into(), prompt: None }, None).map(|_| ())
+                }
+                StrategistAction::Stop => {
+                    let strategist = Subject { deployment: Some(deployment_id.clone()), position: Some(STRATEGIST.into()), ..Subject::default() };
+                    self.act_as_legion(strategist, Action::SessionStop {}, None).map(|_| ())
+                }
                 StrategistAction::Check => {
                     let request = NewEntry { kind: EntryKind::Message, mission: None, to: Some(STRATEGIST.into()), text: strategist_check_request(), answers: None };
-                    self.post_entry(&deployment_id, LEGION, request).map(|_| ())
+                    self.post_as_legion(&deployment_id, request, None).map(|_| ())
                 }
                 StrategistAction::Wait => Ok(()),
             };
             if let Err(error) = outcome {
                 let text = format!("the strategist: {error}");
-                self.post_legion_entry(&deployment_id, NewEntry { kind: EntryKind::Note, mission: None, to: Some(HUMAN.into()), text, answers: None });
+                self.post_as_legion(&deployment_id, NewEntry { kind: EntryKind::Note, mission: None, to: Some(HUMAN.into()), text, answers: None }, None).ok();
             }
         });
     }

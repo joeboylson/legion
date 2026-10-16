@@ -4,13 +4,13 @@
 
 use std::sync::Arc;
 
-use legion_proto::{EntryKind, MissionId, MissionStatus, NewEntry, COMMANDER, HUMAN, LEGION};
+use legion_proto::{Action, EntryKind, MissionId, MissionStatus, NewEntry, Subject, COMMANDER, HUMAN, LEGION};
 use legion_store::RunningSession;
 
 use crate::{
     daemon::{Daemon, PendingRestore},
     naming::operator_of_position,
-    session_commands::{busy_session_count, StartRequest},
+    session_commands::busy_session_count,
 };
 
 const LEGION_RESTARTED_COMMANDER_PROMPT: &str = "Legion restarted, and you with it. Every session in the deployment was cut off; Legion is starting again, under the same name and as the machine has room, the operator holding each started mission and every operator that was on a handed-off one. Operators that had finished their step on a started mission don't come back: start any of them again if the work still needs them. Read the deployment log and the missions with your tools, and carry on from there.";
@@ -78,9 +78,11 @@ impl Daemon {
         };
         deployments_to_restore.into_iter().for_each(|(deployment_id, restores)| {
             let cut_off = "legiond restarted, which cut off every session in this deployment".to_string();
-            self.post_legion_entry(&deployment_id, note(None, None, cut_off));
-            if let Err(error) = self.start_session(&deployment_id, COMMANDER, None, LEGION, Some(LEGION_RESTARTED_COMMANDER_PROMPT.into())) {
-                self.post_legion_entry(&deployment_id, note(Some(HUMAN), None, format!("couldn't start the commander again: {error}")));
+            self.post_as_legion(&deployment_id, note(None, None, cut_off), None).ok();
+            let in_deployment = Subject { deployment: Some(deployment_id.clone()), ..Subject::default() };
+            let start_commander = Action::SessionStart { operator: COMMANDER.into(), prompt: Some(LEGION_RESTARTED_COMMANDER_PROMPT.into()) };
+            if let Err(error) = self.act_as_legion(in_deployment, start_commander, None) {
+                self.post_as_legion(&deployment_id, note(Some(HUMAN), None, format!("couldn't start the commander again: {error}")), None).ok();
             }
             self.state.lock().unwrap().pending_restores.extend(restores);
         });
@@ -109,17 +111,11 @@ impl Daemon {
                 }
                 state.pending_restores.remove(0)
             };
-            let request = StartRequest {
-                operator: operator_of_position(&next.position),
-                mission: Some(&next.mission),
-                part: next.part,
-                position: Some(&next.position),
-                starter: LEGION,
-                first_prompt: Some(restarted_operator_prompt(&next.mission, next.part)),
-            };
-            if let Err(error) = self.start_session_on(&next.deployment, request) {
+            let subject = Subject { deployment: Some(next.deployment.clone()), mission: Some(next.mission.as_str().into()), part: next.part, position: Some(next.position.clone()), ..Subject::default() };
+            let start = Action::SessionStart { operator: operator_of_position(&next.position).into(), prompt: Some(restarted_operator_prompt(&next.mission, next.part)) };
+            if let Err(error) = self.act_as_legion(subject, start, None) {
                 let text = format!("couldn't start {} again on mission {}: {error}", next.position, next.mission.tail());
-                self.post_legion_entry(&next.deployment, note(Some(COMMANDER), Some(&next.mission), text));
+                self.post_as_legion(&next.deployment, note(Some(COMMANDER), Some(&next.mission), text), None).ok();
             }
         }
     }

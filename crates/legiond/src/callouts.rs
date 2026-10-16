@@ -10,6 +10,7 @@ use legion_store::now_ms;
 
 use crate::{
     daemon::Daemon,
+    door::Cause,
     git::{commit_paths, is_git_repo},
     prompts::ToolNaming,
     setup::setup_folder,
@@ -127,7 +128,7 @@ impl Daemon {
         Ok(Reply::Text { text })
     }
 
-    pub fn call_out(&self, deployment_key: &str, author: &str, text: &str) -> Result<Reply, String> {
+    pub fn call_out(&self, deployment_key: &str, author: &str, text: &str, cause: Cause) -> Result<Reply, String> {
         let callout = checked_callout(text)?;
         let (deployment_id, folder_path, others) = {
             let state = self.state.lock().unwrap();
@@ -148,7 +149,7 @@ impl Daemon {
         let announcement = callout_announcement(author, &callout);
         others.into_iter().try_for_each(|position| {
             let entry = NewEntry { kind: EntryKind::Announcement, mission: None, to: Some(position), text: announcement.clone(), answers: None };
-            self.post_entry(&deployment_id, author, entry).map(|_| ())
+            self.write_entry(Some(cause), &deployment_id, author, entry).map(|_| ())
         })?;
         // Announced first so a failed commit never loses it.
         commit_result.map(|_| Reply::Done)

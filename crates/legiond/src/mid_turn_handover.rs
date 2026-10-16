@@ -69,7 +69,7 @@ impl Daemon {
 
     /// Hands over now: the session is ended and its position starts again fresh.
     /// Messages parked for it are not steered into the old conversation; they are marked undelivered, so the fresh session gets them.
-    fn restart_fresh(&self, session_id: &str) {
+    fn restart_fresh(self: &Arc<Self>, session_id: &str) {
         let parked = {
             let mut state = self.state.lock().unwrap();
             let Some(session) = state.sessions.get_mut(session_id) else { return };
@@ -105,7 +105,7 @@ impl Daemon {
         let (step, info, server, known) = decided;
         let (daemon, session_id) = (self.clone(), session_id.to_string());
         let is_stop = step == MidTurnStep::StopTurn;
-        self.post_legion_entry(&info.deployment, NewEntry { kind: EntryKind::Activity, mission: info.mission.clone().map(String::from), to: None, text: log_text(&info.position, &step), answers: None });
+        self.post_as_legion(&info.deployment, NewEntry { kind: EntryKind::Activity, mission: info.mission.clone().map(String::from), to: None, text: log_text(&info.position, &step), answers: None }, None).ok();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         runtime.spawn(async move {
             let done = async {
@@ -130,7 +130,7 @@ impl Daemon {
                     let entry = NewEntry { kind: EntryKind::Activity, mission: info.mission.clone().map(String::from), to: None, text, answers: None };
                     let logging = daemon.clone();
                     let deployment = info.deployment.clone();
-                    let _ = tokio::task::spawn_blocking(move || logging.post_legion_entry(&deployment, entry)).await;
+                    let _ = tokio::task::spawn_blocking(move || logging.post_as_legion(&deployment, entry, None)).await;
                 }
                 let _ = tokio::task::spawn_blocking(move || daemon.restart_fresh(&session_id)).await;
             }

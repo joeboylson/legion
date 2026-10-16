@@ -11,6 +11,7 @@ use crate::{
     channel_holds::Held,
     channels::Inbound,
     daemon::Daemon,
+    door::Cause,
     setup::read_pipeline,
 };
 
@@ -111,7 +112,7 @@ impl Daemon {
 
     /// Goes straight out with the send switch on "free"; on "ask" it waits
     /// for the admin.
-    pub fn send_on_channels(&self, deployment_key: &str, to: &str, text: &str) -> Result<Reply, String> {
+    pub fn send_on_channels(self: &Arc<Self>, deployment_key: &str, to: &str, text: &str, cause: Cause) -> Result<Reply, String> {
         let own = self.own_channel_deployment(deployment_key)?;
         let to = to.trim();
         if own.key == to {
@@ -123,7 +124,7 @@ impl Daemon {
             ChannelSwitch::Free => self.channels.send(own, to, text).map(|_| Reply::Done),
             ChannelSwitch::Ask => {
                 let target = self.channels.reaches(to).ok_or_else(|| format!("no open deployment {to} on the channels; channel_deployments lists who's there"))?;
-                self.hold_for_human(&deployment_id, Held::Out { from: own, to: target, text: text.to_string() })?;
+                self.hold_for_human(&deployment_id, Held::Out { from: own, to: target, text: text.to_string() }, Some(cause))?;
                 Ok(Reply::Text { text: HELD_FOR_APPROVAL.into() })
             }
         }
@@ -137,14 +138,14 @@ impl Daemon {
     /// Something from the channels for a deployment here. A message waits
     /// for the admin with the receive switch on "ask"; on "off" it's turned
     /// away and its sender told.
-    fn take_from_channel(&self, inbound: Inbound) -> Result<(), String> {
+    fn take_from_channel(self: &Arc<Self>, inbound: Inbound) -> Result<(), String> {
         let (key, text) = match inbound {
             Inbound::Message { to, from, text } => {
                 let deployment_id = self.local_deployment_id(&to)?;
                 self.state.lock().unwrap().find_open_deployment(&deployment_id)?;
                 match self.channels.switches(&deployment_id).receive {
                     ChannelSwitch::Off => return Err("this team has turned off messages from other teams".into()),
-                    ChannelSwitch::Ask => return self.hold_for_human(&deployment_id, Held::In { from, text }),
+                    ChannelSwitch::Ask => return self.hold_for_human(&deployment_id, Held::In { from, text }, None),
                     ChannelSwitch::Free => (to, arrival_text(&from, &text)),
                 }
             }
@@ -154,13 +155,13 @@ impl Daemon {
             }
         };
         let deployment_id = self.local_deployment_id(&key)?;
-        self.tell_commander(&deployment_id, text)
+        self.tell_commander(&deployment_id, text, None)
     }
 
-    pub fn tell_commander(&self, deployment_id: &str, text: String) -> Result<(), String> {
+    pub fn tell_commander(self: &Arc<Self>, deployment_id: &str, text: String, cause: Option<Cause>) -> Result<(), String> {
         self.state.lock().unwrap().find_open_deployment(deployment_id)?;
         let entry = NewEntry { kind: EntryKind::Message, mission: None, to: Some(COMMANDER.into()), text, answers: None };
-        self.post_entry(deployment_id, legion_proto::LEGION, entry).map(|_| ())
+        self.post_as_legion(deployment_id, entry, cause).map(|_| ())
     }
 }
 

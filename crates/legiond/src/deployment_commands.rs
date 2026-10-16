@@ -2,15 +2,15 @@
 
 use std::sync::Arc;
 
-use legion_proto::{pipeline_label, EntryKind, NewEntry, Reply, Deployment, COMMANDER, HUMAN};
+use legion_proto::{pipeline_label, EntryKind, NewEntry, Reply, Deployment, HUMAN};
 use legion_store::now_ms;
 
 use std::path::Path;
 
-use crate::{constants::{DEPLOYMENT_CLOSED_REASON, REOPEN_WAIT_LIMIT, REOPEN_WAIT_POLL}, daemon::Daemon, git::drop_worktree, ids::new_id, naming::unique_deployment_name, setup::read_pipeline};
+use crate::{constants::{DEPLOYMENT_CLOSED_REASON, REOPEN_WAIT_LIMIT, REOPEN_WAIT_POLL}, daemon::Daemon, door::Cause, git::drop_worktree, ids::new_id, naming::unique_deployment_name, setup::read_pipeline};
 
 impl Daemon {
-    pub fn start_deployment(self: &Arc<Self>, folder_key: &str, pipeline: &str, name: Option<String>) -> Result<Reply, String> {
+    pub fn start_deployment(self: &Arc<Self>, folder_key: &str, pipeline: &str, name: Option<String>, cause: Cause) -> Result<Reply, String> {
         let deployment = {
             let mut state = self.state.lock().unwrap();
             let folder_index = state.find_folder(folder_key)?;
@@ -36,8 +36,8 @@ impl Daemon {
             text: format!("deployment {} started {}", deployment.name, legion_proto::pipeline_phrase(&deployment.pipeline)),
             answers: None,
         };
-        self.post_entry(&deployment.id, HUMAN, started)?;
-        self.start_session(&deployment.id, COMMANDER, None, HUMAN, None)?;
+        self.write_entry(Some(cause), &deployment.id, HUMAN, started)?;
+        self.start_commander(&deployment.id, cause)?;
         self.refresh_channel_deployments();
         Ok(Reply::Deployment { deployment })
     }
@@ -55,7 +55,7 @@ impl Daemon {
 
     /// A new name, unique among the folder's deployments. Its ID, missions,
     /// log and sessions stay as they are.
-    pub fn rename_deployment(&self, deployment_key: &str, name: &str) -> Result<Reply, String> {
+    pub fn rename_deployment(&self, deployment_key: &str, name: &str, cause: Cause) -> Result<Reply, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("give the deployment a name".into());
@@ -72,7 +72,7 @@ impl Daemon {
             (Deployment { name: name.to_string(), ..deployment.clone() }, deployment.name)
         };
         let renamed = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: format!("deployment {old_name} renamed to {name}"), answers: None };
-        self.post_entry(&deployment.id, HUMAN, renamed)?;
+        self.write_entry(Some(cause), &deployment.id, HUMAN, renamed)?;
         self.refresh_channel_deployments();
         Ok(Reply::Text { text: format!("deployment {old_name} ({}) renamed to {}", deployment.id, deployment.name) })
     }
@@ -81,7 +81,7 @@ impl Daemon {
     /// the work up from the log. Its pipeline must still be able to run. It
     /// waits for the sessions the close is still stopping, and if the commander
     /// can't start, the deployment goes back to closed so a reopen can be tried again.
-    pub fn reopen_deployment(self: &Arc<Self>, deployment_key: &str) -> Result<Reply, String> {
+    pub fn reopen_deployment(self: &Arc<Self>, deployment_key: &str, cause: Cause) -> Result<Reply, String> {
         let (deployment_id, name) = {
             let state = self.state.lock().unwrap();
             let (_, deployment) = state.find_deployment(deployment_key)?;
@@ -101,12 +101,12 @@ impl Daemon {
             folder.deployments.iter_mut().filter(|known| known.id == deployment.id).for_each(|known| known.closed_ms = None);
             (Deployment { closed_ms: None, ..deployment.clone() }, closed_ms)
         };
-        if let Err(error) = self.start_session(&deployment.id, COMMANDER, None, HUMAN, None) {
+        if let Err(error) = self.start_commander(&deployment.id, cause) {
             self.set_closed(&deployment.id, closed_ms)?;
             return Err(format!("couldn't start the commander, so {} stays closed: {error}", deployment.name));
         }
         let reopened = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: format!("deployment {} reopened", deployment.name), answers: None };
-        self.post_entry(&deployment.id, HUMAN, reopened)?;
+        self.write_entry(Some(cause), &deployment.id, HUMAN, reopened)?;
         self.refresh_channel_deployments();
         Ok(Reply::Deployment { deployment })
     }
@@ -166,7 +166,7 @@ impl Daemon {
 
     /// Moves the deployment to another pipeline, once that pipeline can run
     /// here. The next team check tells its commander the new team.
-    pub fn repipe_deployment(&self, deployment_key: &str, pipeline: &str) -> Result<Reply, String> {
+    pub fn repipe_deployment(&self, deployment_key: &str, pipeline: &str, cause: Cause) -> Result<Reply, String> {
         let pipeline = pipeline.trim();
         let (deployment, old_pipeline) = {
             let mut state = self.state.lock().unwrap();
@@ -181,14 +181,14 @@ impl Daemon {
             (Deployment { pipeline: pipeline.to_string(), ..deployment.clone() }, deployment.pipeline)
         };
         let text = format!("deployment {} moved from {} to {}", deployment.name, pipeline_label(&old_pipeline), pipeline_label(pipeline));
-        self.post_entry(&deployment.id, HUMAN, NewEntry { kind: EntryKind::Note, mission: None, to: None, text: text.clone(), answers: None })?;
+        self.write_entry(Some(cause), &deployment.id, HUMAN, NewEntry { kind: EntryKind::Note, mission: None, to: None, text: text.clone(), answers: None })?;
         self.refresh_channel_deployments();
         Ok(Reply::Text { text })
     }
 
     /// Ends every session in the deployment. A closed deployment isn't brought back after
     /// a restart and takes no new missions or sessions.
-    pub fn close_deployment(&self, deployment_key: &str) -> Result<Reply, String> {
+    pub fn close_deployment(&self, deployment_key: &str, cause: Cause) -> Result<Reply, String> {
         let deployment = {
             let mut state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
@@ -200,7 +200,7 @@ impl Daemon {
             deployment
         };
         let closed = NewEntry { kind: EntryKind::DeploymentClosed, mission: None, to: None, text: format!("deployment {} closed", deployment.name), answers: None };
-        self.post_entry(&deployment.id, HUMAN, closed)?;
+        self.write_entry(Some(cause), &deployment.id, HUMAN, closed)?;
         self.refresh_channel_deployments();
         Ok(Reply::Done)
     }

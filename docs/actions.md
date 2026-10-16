@@ -45,7 +45,7 @@ A result answers each one: `type: "result"`, the action's `name`,
 | `mission.done` | `MissionMarkDone` | deployment, mission | why |
 | `mission.split` | `MissionSplit` | deployment, mission | parts |
 | `part.finish` | `PartFinish` | deployment, mission, part | note |
-| `session.start` | `SessionStart` | deployment, mission and part if any | operator |
+| `session.start` | `SessionStart` | deployment, mission and part if any, position to take if free | operator, prompt (Legion only) |
 | `session.stop` | `SessionStop` | deployment, position | |
 | `session.list` | `SessionList` | deployment, if any | |
 | `session.screen` | `Screen` | deployment, position | |
@@ -95,6 +95,19 @@ it reached legiond: `cli`, `app`, `mcp`, `addon`, `web`, `opencode`,
 `channel:<adapter>`, `hook:<name>`, or `control:<adapter>` for a control
 adapter giving a deployment work (`control:folder` for missions dropped in a
 folder). Legion's own events and results have no `via`.
+
+What Legion does on its own (check-ins, stalled-work notices, restarts,
+handover requests, channel arrivals …) is an action too, from
+`actor.kind: "legion"` with no `via`: an entry it writes is an `entry.post`,
+and a session it starts again is a `session.start` with the first prompt it
+gives. Watchers are sent these actions as well, since no one waits on their
+results.
+
+Every `entry.added` names the action it came from as its `cause`: an
+`entry.post`, or the action that wrote it along the way (`mission.add` for
+"mission added", `deployment.start` for "deployment started"). An action
+Legion takes because of another one names that one as its `cause`, such as
+the "finished" entry after a `mission.finish`.
 
 legiond decides some of it whatever the envelope says: anything through the
 web address is the admin `via: "web"`; on the socket a client may say `cli`,
