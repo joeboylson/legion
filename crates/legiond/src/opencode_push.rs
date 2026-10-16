@@ -109,8 +109,10 @@ impl Daemon {
             session.parked_entries.push(entry.id);
         }
         if let Err(error) = mark_handed(&mut state, &waiting.deployment, &waiting.session_id, std::slice::from_ref(entry)) {
-            eprintln!("{LEGION}d: delivered entry {} to {} ({}) but couldn't record it: {error}", entry.id, waiting.position, waiting.deployment_name);
+            return eprintln!("{LEGION}d: delivered entry {} to {} ({}) but couldn't record it: {error}", entry.id, waiting.position, waiting.deployment_name);
         }
+        drop(state);
+        self.announce_delivered(&waiting.position, std::slice::from_ref(entry));
     }
 
     /// One tick: each OpenCode session gets a task of its own to post its

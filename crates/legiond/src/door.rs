@@ -7,7 +7,11 @@ use std::sync::Arc;
 use legion_proto::{role_of_position, Action, ActionResult, Actor, ActorKind, Body, Caller, Entry, Envelope, EventBody, LogFilter, MissionId, NewEntry, Outcome, Reply, Subject, ENVELOPE_VERSION, HUMAN, LEGION};
 use ulid::Ulid;
 
-use crate::{access::session_action_targets, daemon::Daemon, session_commands::StartRequest};
+use crate::{
+    access::{is_harness_via, session_action_targets},
+    daemon::{ActivityReport, Daemon},
+    session_commands::StartRequest,
+};
 
 /// The action an entry is written because of. Only the door makes one, so
 /// every entry in a log traces back to an action that came through it.
@@ -50,13 +54,14 @@ impl Daemon {
 
     /// Adds an entry to a deployment's log and tells everyone watching, with
     /// the action it was written because of.
-    pub fn write_entry(&self, cause: Option<Cause>, deployment_id: &str, author: &str, entry: NewEntry) -> Result<Entry, String> {
+    pub fn write_entry(&self, cause: Cause, deployment_id: &str, author: &str, entry: NewEntry) -> Result<Entry, String> {
         let added = {
             let state = self.state.lock().unwrap();
             state.deployment_store(deployment_id)?.add_entry(deployment_id, author, &entry)?
         };
         let subject = Subject { deployment: Some(added.deployment.clone()), mission: added.mission.clone().map(String::from), ..Subject::default() };
-        self.events.send(EventBody::EntryAdded { entry: added.clone() }, subject, cause.map(Cause::id));
+        let event_id = self.events.send(EventBody::EntryAdded { entry: added.clone() }, subject, Some(cause.id()));
+        self.added_events.remember(&added.deployment, added.id, event_id);
         Ok(added)
     }
 
@@ -66,7 +71,7 @@ impl Daemon {
             ActorKind::Admin => Ok(HUMAN.into()),
             ActorKind::Session => {
                 let caller = actor.caller().ok_or("a session's action names its deployment and position")?;
-                self.check_session_may_act(&caller, action, subject)?;
+                self.check_session_may_act(&caller, actor, action, subject)?;
                 Ok(caller.position)
             }
             ActorKind::Legion => Ok(LEGION.into()),
@@ -75,9 +80,9 @@ impl Daemon {
     }
 
     /// A session may only act within its own deployment, and only as its role allows.
-    fn check_session_may_act(&self, caller: &Caller, action: &Action, subject: &Subject) -> Result<(), String> {
+    fn check_session_may_act(&self, caller: &Caller, actor: &Actor, action: &Action, subject: &Subject) -> Result<(), String> {
         let role = role_of_position(&caller.position);
-        let Some(target_deployment) = session_action_targets(role, action, subject)? else { return Ok(()) };
+        let Some(target_deployment) = session_action_targets(role, actor.via.as_ref(), action, subject)? else { return Ok(()) };
         let state = self.state.lock().unwrap();
         let (_, target) = state.find_deployment(target_deployment)?;
         let (_, own) = state.find_deployment(&caller.deployment)?;
@@ -135,10 +140,16 @@ impl Daemon {
             Action::SessionScreen {} => self.read_screen(deployment()?, position()?),
             Action::SessionKey { key } => self.press_key(deployment()?, position()?, &key),
             Action::SessionInput { text } => self.type_input(deployment()?, position()?, &text),
-            // Legion's own entries go in as written: it already names the full mission and who it's for.
-            Action::EntryPost { kind, to, text, answers } if actor.kind == ActorKind::Legion => {
+            // Legion's own entries, and the lines it relays from a session's harness, go in as written:
+            // they already name the full mission and who they're for.
+            Action::EntryPost { kind, to, text, answers } if actor.kind == ActorKind::Legion || is_harness_via(actor.via.as_ref()) => {
                 let entry = NewEntry { kind, mission: subject.mission.clone(), to, text, answers };
-                self.write_entry(Some(cause), deployment()?, &author, entry).map(|entry| Reply::Entry { entry })
+                self.write_entry(cause, deployment()?, &author, entry).map(|entry| Reply::Entry { entry })
+            }
+            Action::SessionReport { activity, detail, addon_version, model, context_percent, final_answer } => {
+                let caller = actor.caller().ok_or("a report comes from the session it's about")?;
+                let report = ActivityReport { activity, detail, addon_version, model, context_percent, final_answer };
+                self.apply_session_report(&caller, report, cause).map(|_| Reply::Done)
             }
             Action::EntryPost { kind, to, text, answers } => self.post_from_caller(deployment()?, &author, NewEntry { kind, mission: subject.mission.clone(), to, text, answers }, cause),
             Action::LogRead { filter } => {
@@ -160,7 +171,7 @@ impl Daemon {
             Action::ChannelSend { to, text } => self.send_on_channels(deployment()?, &to, &text, cause),
             Action::ChannelSwitch { send, receive } => self.set_channel_switches(deployment()?, send, receive),
             Action::ChannelLog { limit } => Ok(Reply::ChannelLog { entries: self.channels.log(limit) }),
-            unbuilt @ (Action::SessionReport { .. } | Action::HooksTrust {} | Action::HooksStatus {}) => Err(format!("legiond doesn't take {} yet", unbuilt.name())),
+            unbuilt @ (Action::HooksTrust {} | Action::HooksStatus {}) => Err(format!("legiond doesn't take {} yet", unbuilt.name())),
         }
     }
 }

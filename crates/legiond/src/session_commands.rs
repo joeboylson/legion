@@ -387,7 +387,7 @@ impl Daemon {
             self.record_team_told_to_commander(&deployment_id, fingerprint);
         }
         let started = NewEntry { kind: EntryKind::SessionStarted, mission: mission.map(|started_on| started_on.as_str().into()), to: None, text: started_text(&position, mission, part, starter), answers: None };
-        self.write_entry(Some(cause), &deployment_id, &position, started)?;
+        self.write_entry(cause, &deployment_id, &position, started)?;
         Ok(Reply::Session { session: info })
     }
 

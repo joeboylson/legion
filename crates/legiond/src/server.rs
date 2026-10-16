@@ -14,7 +14,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use legion_proto::{Action, ActionResult, Activity, Body, Envelope, Outcome, Subject, NAME};
+use legion_proto::{Action, ActionResult, Activity, Body, Envelope, Outcome, Subject, Via, NAME};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, timeout::RequestBodyTimeoutLayer};
@@ -69,9 +69,15 @@ struct AddonReport {
 
 async fn receive_addon_report(State(daemon): State<Arc<Daemon>>, UrlPath(session_id): UrlPath<String>, Json(report): Json<AddonReport>) -> StatusCode {
     let activity_report = ActivityReport { activity: report.state, detail: report.detail, addon_version: report.addon, model: report.model, context_percent: report.context, final_answer: report.answer };
-    match daemon.record_activity(&session_id, activity_report) {
-        true => StatusCode::NO_CONTENT,
-        false => StatusCode::NOT_FOUND,
+    // Taking a report writes to the store, which blocks.
+    let reported = tokio::task::spawn_blocking(move || daemon.report_session(&session_id, activity_report, Via::Addon)).await;
+    match reported.map_err(|error| error.to_string()).and_then(|taken| taken) {
+        Ok(true) => StatusCode::NO_CONTENT,
+        Ok(false) => StatusCode::NOT_FOUND,
+        Err(error) => {
+            eprintln!("{NAME}d: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }
 

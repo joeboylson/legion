@@ -94,7 +94,7 @@ impl Daemon {
             (deployment.id, parts)
         };
         let note = NewEntry { kind: EntryKind::Note, mission: Some(mission.clone().into()), to: None, text: split_note(mission, &parts), answers: None };
-        self.write_entry(Some(cause), &deployment_id, COMMANDER, note)?;
+        self.write_entry(cause, &deployment_id, COMMANDER, note)?;
         Ok(Reply::Parts { parts })
     }
 
@@ -132,7 +132,7 @@ impl Daemon {
             MergeOutcome::Merged => {
                 let text = format!("part {number} merged into mission {}: {note}", mission.tail());
                 let merged = NewEntry { kind: EntryKind::Note, mission: Some(mission.clone().into()), to: None, text, answers: None };
-                let entry = self.write_entry(Some(cause), &deployment_id, reporter, merged)?;
+                let entry = self.write_entry(cause, &deployment_id, reporter, merged)?;
                 if is_last {
                     let all_in = NewEntry { kind: EntryKind::Message, mission: Some(mission.clone().into()), to: Some(COMMANDER.into()), text: all_merged_message(mission), answers: None };
                     self.post_as_legion(&deployment_id, all_in, Some(cause))?;

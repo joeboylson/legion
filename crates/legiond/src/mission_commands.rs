@@ -84,7 +84,7 @@ impl Daemon {
             (deployment.id, mission_id)
         };
         let added = NewEntry { kind: EntryKind::MissionAdded, mission: Some(mission_id.clone().into()), to: Some(COMMANDER.into()), text: title.to_string(), answers: None };
-        self.write_entry(Some(cause), &deployment_id, HUMAN, added)?;
+        self.write_entry(cause, &deployment_id, HUMAN, added)?;
         let state = self.state.lock().unwrap();
         Ok(Reply::Missions { missions: vec![state.deployment_store(&deployment_id)?.mission(&deployment_id, &mission_id)?] })
     }
@@ -117,7 +117,7 @@ impl Daemon {
             }
             deployment.id.clone()
         };
-        self.write_entry(Some(cause), &deployment_id, by, marked_done_entry(mission_id, by, why))?;
+        self.write_entry(cause, &deployment_id, by, marked_done_entry(mission_id, by, why))?;
         self.finish_mission(&deployment_id, mission_id, cause)
     }
 

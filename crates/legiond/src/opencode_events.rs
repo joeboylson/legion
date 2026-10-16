@@ -58,10 +58,10 @@ impl Daemon {
         Some((session.deployment.clone(), session.position.clone(), session.mission.clone()))
     }
 
-    fn log_step(&self, session_id: &str, line: String) {
+    fn log_step(self: &Arc<Self>, session_id: &str, line: String) {
         let Some((deployment, position, mission)) = self.step_entry_target(session_id) else { return };
         let entry = NewEntry { kind: EntryKind::Activity, mission: mission.map(String::from), to: None, text: line, answers: None };
-        if let Err(error) = self.write_entry(None, &deployment, &position, entry) {
+        if let Err(error) = self.post_step_line(&deployment, &position, entry) {
             eprintln!("{}d: {error}", legion_proto::LEGION);
         }
     }

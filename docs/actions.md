@@ -71,8 +71,17 @@ A result answers each one: `type: "result"`, the action's `name`,
 | `hooks.trust` | new | folder | |
 | `hooks.status` | new | folder | |
 
-`session.report`, `hooks.trust` and `hooks.status` are named for the work
-that follows; legiond refuses them until then.
+`hooks.trust` and `hooks.status` are named for the work that follows;
+legiond refuses them until then.
+
+`session.report` is what a session says about itself: Legion takes it from
+the session, `via: "addon"` for a Claude session's add-on and
+`via: "opencode"` for the state it reads from an OpenCode server. Only a
+report that changes what the session is doing (its state or detail) is an
+action; a repeat isn't. Entries a report leads to (a permission question, a
+handover request) name it as their `cause`. An OpenCode session's step
+lines are `entry.post` actions from the session, `via: "opencode"`. Neither
+can be sent with the session's own tools.
 
 ## Events
 
@@ -85,8 +94,10 @@ that follows; legiond refuses them until then.
 | `channel.logged` | `Event::ChannelLogged` | | entry |
 | `setup.changed` | `Event::SetupChanged` | folder | |
 
-`entry.delivered` is for an entry handed to a session; legiond doesn't send
-it yet.
+`entry.delivered` is sent when an entry is handed to the session at
+`subject.position`: when its add-on's inbox answers, or when its OpenCode
+server takes the message. Its `cause` is the entry's `entry.added`, while
+legiond still remembers it (not across a restart).
 
 ## Who and how
 

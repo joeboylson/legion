@@ -63,7 +63,7 @@ impl Daemon {
             self.post_as_legion(&deployment_id, NewEntry { kind: EntryKind::Note, mission: mission.map(String::from), to: None, text: note, answers: None }, Some(cause)).ok();
             return Err(format!("{to} isn't running: hand off to it instead, or ask the commander to start it"));
         }
-        let posted = self.write_entry(Some(cause), &deployment_id, author, routed)?;
+        let posted = self.write_entry(cause, &deployment_id, author, routed)?;
         if let (EntryKind::Answer, Some(question)) = (posted.kind, posted.answers) {
             self.settle_channel_hold(&deployment_id, question, &posted.text, cause);
         }

@@ -76,7 +76,7 @@ impl Daemon {
         let text = tool_announcement(sharer, &shared_path, summary);
         others.into_iter().try_for_each(|position| {
             let entry = NewEntry { kind: EntryKind::Announcement, mission: None, to: Some(position), text: text.clone(), answers: None };
-            self.write_entry(Some(cause), &deployment_id, sharer, entry).map(|_| ())
+            self.write_entry(cause, &deployment_id, sharer, entry).map(|_| ())
         })?;
         // Announced first so a failed commit never loses it.
         commit_result.map(|_| Reply::Done)

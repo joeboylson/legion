@@ -9,7 +9,7 @@ use legion_proto::{Action, ActionResult, Body, Entry, Envelope, NewEntry, Outcom
 use crate::{daemon::Daemon, door::Cause};
 
 /// What the door answered an action with: its reply, or why it failed.
-pub fn reply_of(result: Envelope) -> Result<Reply, String> {
+fn reply_of(result: Envelope) -> Result<Reply, String> {
     match result.body {
         Body::Result(ActionResult { outcome: Outcome::Ok(reply), .. }) => Ok(reply),
         Body::Result(ActionResult { outcome: Outcome::Error(error), .. }) => Err(error),
@@ -18,13 +18,18 @@ pub fn reply_of(result: Envelope) -> Result<Reply, String> {
 }
 
 impl Daemon {
-    /// Takes `action` as Legion on this machine, because of `cause` if
-    /// anything led to it. No one waits on its result, so watchers are told
-    /// of the action itself, and the events it leads to name it as their cause.
-    pub fn act_as_legion(self: &Arc<Self>, subject: Subject, action: Action, cause: Option<Cause>) -> Result<Reply, String> {
-        let envelope = Envelope { cause: cause.map(Cause::id), ..Envelope::new(self.events.legion_actor(), subject, Body::Action(action)) };
+    /// Takes an action no client waits on: Legion's own, or one it brings in
+    /// for a session's harness or a control adapter. With no one to answer,
+    /// watchers are told of the action itself, so the events it leads to
+    /// have a cause they can see.
+    pub fn act_unwaited(self: &Arc<Self>, envelope: Envelope) -> Result<Reply, String> {
         self.events.send_envelope(envelope.clone());
         reply_of(self.act(envelope))
+    }
+
+    /// Takes `action` as Legion on this machine, because of `cause` if anything led to it.
+    pub fn act_as_legion(self: &Arc<Self>, subject: Subject, action: Action, cause: Option<Cause>) -> Result<Reply, String> {
+        self.act_unwaited(Envelope { cause: cause.map(Cause::id), ..Envelope::new(self.events.legion_actor(), subject, Body::Action(action)) })
     }
 
     /// Adds Legion's own entry to a deployment's log. A failure is also said

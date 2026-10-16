@@ -36,7 +36,7 @@ impl Daemon {
             text: format!("deployment {} started {}", deployment.name, legion_proto::pipeline_phrase(&deployment.pipeline)),
             answers: None,
         };
-        self.write_entry(Some(cause), &deployment.id, HUMAN, started)?;
+        self.write_entry(cause, &deployment.id, HUMAN, started)?;
         self.start_commander(&deployment.id, cause)?;
         self.refresh_channel_deployments();
         Ok(Reply::Deployment { deployment })
@@ -72,7 +72,7 @@ impl Daemon {
             (Deployment { name: name.to_string(), ..deployment.clone() }, deployment.name)
         };
         let renamed = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: format!("deployment {old_name} renamed to {name}"), answers: None };
-        self.write_entry(Some(cause), &deployment.id, HUMAN, renamed)?;
+        self.write_entry(cause, &deployment.id, HUMAN, renamed)?;
         self.refresh_channel_deployments();
         Ok(Reply::Text { text: format!("deployment {old_name} ({}) renamed to {}", deployment.id, deployment.name) })
     }
@@ -106,7 +106,7 @@ impl Daemon {
             return Err(format!("couldn't start the commander, so {} stays closed: {error}", deployment.name));
         }
         let reopened = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: format!("deployment {} reopened", deployment.name), answers: None };
-        self.write_entry(Some(cause), &deployment.id, HUMAN, reopened)?;
+        self.write_entry(cause, &deployment.id, HUMAN, reopened)?;
         self.refresh_channel_deployments();
         Ok(Reply::Deployment { deployment })
     }
@@ -181,7 +181,7 @@ impl Daemon {
             (Deployment { pipeline: pipeline.to_string(), ..deployment.clone() }, deployment.pipeline)
         };
         let text = format!("deployment {} moved from {} to {}", deployment.name, pipeline_label(&old_pipeline), pipeline_label(pipeline));
-        self.write_entry(Some(cause), &deployment.id, HUMAN, NewEntry { kind: EntryKind::Note, mission: None, to: None, text: text.clone(), answers: None })?;
+        self.write_entry(cause, &deployment.id, HUMAN, NewEntry { kind: EntryKind::Note, mission: None, to: None, text: text.clone(), answers: None })?;
         self.refresh_channel_deployments();
         Ok(Reply::Text { text })
     }
@@ -200,7 +200,7 @@ impl Daemon {
             deployment
         };
         let closed = NewEntry { kind: EntryKind::DeploymentClosed, mission: None, to: None, text: format!("deployment {} closed", deployment.name), answers: None };
-        self.write_entry(Some(cause), &deployment.id, HUMAN, closed)?;
+        self.write_entry(cause, &deployment.id, HUMAN, closed)?;
         self.refresh_channel_deployments();
         Ok(Reply::Done)
     }

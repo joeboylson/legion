@@ -5,6 +5,7 @@
 //!     legiond [--addon <folder>] [--claude <command>] [--app <folder>]
 
 mod access;
+mod added_events;
 mod callouts;
 mod channel_delivery;
 mod channel_gate;
@@ -67,6 +68,7 @@ mod session_lifecycle;
 mod session_programs;
 mod session_restore;
 mod strategist_checks;
+mod session_reports;
 mod sessions;
 mod setup;
 mod setup_commands;

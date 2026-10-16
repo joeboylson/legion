@@ -1,7 +1,7 @@
 //! What a session may ask legiond to do. The admin (a caller that isn't a
 //! session) may do everything; sessions only act in their own deployment.
 
-use legion_proto::{Action, EntryKind, Role, Subject, COMMANDER};
+use legion_proto::{Action, EntryKind, Role, Subject, Via, COMMANDER};
 
 const STRATEGIST_REFUSAL: &str = "the strategist only suggests: it reads the deployment and sends the commander suggestions with suggest_speedup";
 
@@ -72,9 +72,28 @@ fn allowed_to_add(kind: EntryKind) -> AllowedTo {
     }
 }
 
+/// How Legion relays what a session's harness says about itself: the
+/// add-on's reports, and an OpenCode server's state and step lines.
+pub fn is_harness_via(via: Option<&Via>) -> bool {
+    matches!(via, Some(Via::Addon | Via::Opencode))
+}
+
+/// From a session's harness, Legion relays only its reports and, from an
+/// OpenCode server, the lines it writes as each step ends.
+fn harness_action_targets<'a>(via: Option<&Via>, action: &Action, subject: &'a Subject) -> Result<Option<&'a str>, String> {
+    match action {
+        Action::SessionReport { .. } => named_deployment(subject),
+        Action::EntryPost { kind: EntryKind::Activity, .. } if via == Some(&Via::Opencode) => named_deployment(subject),
+        other => Err(format!("a session's harness only reports what it's doing, not {}", other.name())),
+    }
+}
+
 /// The deployment a session's action acts in (None when it acts in none), or
 /// why its role can't take it.
-pub fn session_action_targets<'a>(role: Role, action: &Action, subject: &'a Subject) -> Result<Option<&'a str>, String> {
+pub fn session_action_targets<'a>(role: Role, via: Option<&Via>, action: &Action, subject: &'a Subject) -> Result<Option<&'a str>, String> {
+    if is_harness_via(via) {
+        return harness_action_targets(via, action, subject);
+    }
     if role == Role::Strategist {
         return strategist_action_targets(action, subject);
     }
@@ -93,7 +112,7 @@ pub fn session_action_targets<'a>(role: Role, action: &Action, subject: &'a Subj
         }
         Action::MissionAdd { .. } => Err("only the admin creates missions; suggest one with the suggest tool".into()),
         Action::SessionKey { .. } | Action::SessionInput { .. } => Err(refusal(AllowedTo::HumanOnly, "type into a session")),
-        Action::SessionReport { .. } => Err("a session reports what it's doing through its add-on, not as an action".into()),
+        Action::SessionReport { .. } => Err("a session reports what it's doing through its add-on or its server, not its tools".into()),
         Action::FolderAdd {}
         | Action::FolderList {}
         | Action::FolderRemove {}
@@ -138,7 +157,7 @@ mod tests {
     /// The deployment a session sending `command` would act in.
     fn targets(role: Role, command: &Command) -> Result<Option<String>, String> {
         let (action, subject) = action_from_command(command.clone());
-        session_action_targets(role, &action, &subject).map(|target| target.map(str::to_string))
+        session_action_targets(role, Some(&Via::Mcp), &action, &subject).map(|target| target.map(str::to_string))
     }
 
     fn post(kind: EntryKind) -> Command {
@@ -257,16 +276,33 @@ mod tests {
     fn hooks_and_reports_are_not_a_sessions_to_send() {
         let subject = Subject { deployment: Some("r".into()), ..Subject::default() };
         for role in [Role::Commander, Role::Operator, Role::Strategist] {
-            assert!(session_action_targets(role, &Action::HooksTrust {}, &subject).is_err());
-            assert!(session_action_targets(role, &Action::HooksStatus {}, &subject).is_err());
+            assert!(session_action_targets(role, Some(&Via::Mcp), &Action::HooksTrust {}, &subject).is_err());
+            assert!(session_action_targets(role, Some(&Via::Mcp), &Action::HooksStatus {}, &subject).is_err());
         }
     }
 
     #[test]
     fn an_action_with_no_deployment_in_its_subject_is_refused() {
         let unnamed = Subject::default();
-        assert!(session_action_targets(Role::Operator, &Action::MissionList {}, &unnamed).unwrap_err().contains("say which deployment"));
-        assert!(session_action_targets(Role::Strategist, &Action::CalloutList {}, &unnamed).unwrap_err().contains("say which deployment"));
+        assert!(session_action_targets(Role::Operator, Some(&Via::Mcp), &Action::MissionList {}, &unnamed).unwrap_err().contains("say which deployment"));
+        assert!(session_action_targets(Role::Strategist, Some(&Via::Mcp), &Action::CalloutList {}, &unnamed).unwrap_err().contains("say which deployment"));
+    }
+
+    fn report() -> Action {
+        Action::SessionReport { activity: legion_proto::Activity::Idle, detail: None, addon_version: None, model: None, context_percent: None, final_answer: None }
+    }
+
+    #[test]
+    fn a_harness_only_reports_and_writes_step_lines() {
+        let subject = Subject { deployment: Some("r".into()), ..Subject::default() };
+        let step = Action::EntryPost { kind: EntryKind::Activity, to: None, text: "ran tests".into(), answers: None };
+        for role in [Role::Commander, Role::Operator, Role::Strategist] {
+            assert_eq!(session_action_targets(role, Some(&Via::Addon), &report(), &subject), Ok(Some("r")));
+            assert_eq!(session_action_targets(role, Some(&Via::Opencode), &step, &subject), Ok(Some("r")));
+            assert!(session_action_targets(role, Some(&Via::Addon), &step, &subject).is_err());
+            assert!(session_action_targets(role, Some(&Via::Opencode), &Action::MissionFinish {}, &subject).is_err());
+            assert!(session_action_targets(role, Some(&Via::Mcp), &report(), &subject).is_err());
+        }
     }
 
     #[test]

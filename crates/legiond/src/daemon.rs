@@ -13,10 +13,12 @@ use legion_store::{now_ms, RESTARTED_FRESH_REASON};
 
 use crate::context_handover::{note_request, on_turn_end, HandoverAction};
 use crate::{
+    added_events::AddedEvents,
     channels::ChannelManager,
+    door::Cause,
+    session_reports::take_report_details,
     activity_entries::entry_for_activity_change,
     unreported_turns::{is_announcements_only, next_turn_is_announcements_only, unreported_turn_message},
-    constants::KNOWN_ADDON_VERSIONS,
     entry_routing::delivery_text,
     events::{machine_name, Events},
     folder_state::{read_folder_registry, FolderState},
@@ -40,6 +42,8 @@ pub struct Daemon {
     pub config: Config,
     pub state: Mutex<State>,
     pub events: Events,
+    /// Which event each recent entry came out as, for its delivery's cause.
+    pub added_events: AddedEvents,
     /// Each action's result by who asked and its ID, to answer a repeat.
     pub request_replays: RequestReplays<Envelope>,
     /// The channel this machine hosts and the ones it subscribes to.
@@ -127,7 +131,7 @@ impl Daemon {
             strategist_checked_at: HashMap::new(),
         };
         let channels = ChannelManager::new(config.data_folder.clone(), events.clone());
-        Arc::new(Daemon { config, state: Mutex::new(state), events, channels, request_replays: RequestReplays::default(), is_shutting_down: AtomicBool::new(false) })
+        Arc::new(Daemon { config, state: Mutex::new(state), events, channels, request_replays: RequestReplays::default(), added_events: AddedEvents::default(), is_shutting_down: AtomicBool::new(false) })
     }
 
     /// Read fresh each time, so a change to settings.json needs no restart.
@@ -140,24 +144,14 @@ impl Daemon {
         self.events.send(EventBody::SessionChanged { session: info.clone() }, subject, None);
     }
 
-    /// The add-on reporting what its session is doing. False when legiond
-    /// doesn't know the session.
-    pub fn record_activity(self: &Arc<Self>, session_id: &str, report: ActivityReport) -> bool {
+    /// A session's report, taken through the door as the action `cause`:
+    /// its new state, the entries that leads to, and a handover at a turn's end.
+    pub fn apply_activity_report(self: &Arc<Self>, session_id: &str, report: ActivityReport, cause: Cause) {
         let change = {
             let mut state = self.state.lock().unwrap();
-            let Some(session) = state.sessions.get_mut(session_id) else { return false };
-            if let Some(version) = &report.addon_version {
-                session.can_see_state = KNOWN_ADDON_VERSIONS.contains(&version.as_str());
-            }
-            if report.model.is_some() {
-                session.model = report.model.clone();
-            }
-            if report.context_percent.is_some() {
-                session.context_percent = report.context_percent;
-            }
-            let is_unchanged = session.activity == report.activity && session.detail == report.detail;
-            if !session.can_see_state || is_unchanged {
-                return true;
+            let Some(session) = state.sessions.get_mut(session_id) else { return };
+            if !take_report_details(session, &report) {
+                return;
             }
             let logged = entry_for_activity_change(&session.position, session.activity, report.activity, report.detail.as_deref());
             let is_turn_starting = report.activity == Activity::Busy && session.activity != Activity::Busy;
@@ -197,27 +191,26 @@ impl Daemon {
         self.announce_session(&info);
         if let Some((kind, text)) = logged {
             let entry = NewEntry { kind, mission: info.mission.clone().map(String::from), to: Some(HUMAN.into()), text, answers: None };
-            if let Err(error) = self.write_entry(None, &info.deployment, &info.position, entry) {
+            if let Err(error) = self.write_entry(cause, &info.deployment, &info.position, entry) {
                 eprintln!("{LEGION}d: {error}");
             }
         }
         match handover {
-            Some(HandoverAction::AskForNote { percent, clear_at }) => self.ask_for_handover_note(&info, percent, clear_at),
+            Some(HandoverAction::AskForNote { percent, clear_at }) => self.ask_for_handover_note(&info, percent, clear_at, cause),
             Some(HandoverAction::Restart) => self.end_for_fresh_start(session_id),
             // The turn that wrote the note is the handover itself, not news.
             None => {
                 if let Some((turn_started_ms, answer)) = finished_turn {
-                    self.forward_unreported_turn(&info, turn_started_ms, &answer);
+                    self.forward_unreported_turn(&info, turn_started_ms, &answer, cause);
                 }
             }
         }
-        true
     }
 
-    fn ask_for_handover_note(self: &Arc<Self>, info: &SessionInfo, percent: u8, clear_at: u8) {
+    fn ask_for_handover_note(self: &Arc<Self>, info: &SessionInfo, percent: u8, clear_at: u8, cause: Cause) {
         let text = note_request(&info.position, info.mission.as_ref(), percent, clear_at);
         let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission.clone().map(String::from), to: Some(info.position.clone()), text, answers: None };
-        self.post_as_legion(&info.deployment, entry, None).ok();
+        self.post_as_legion(&info.deployment, entry, Some(cause)).ok();
     }
 
     /// Ends a session that has written its handoff note; handle_session_end
@@ -240,7 +233,7 @@ impl Daemon {
     /// An operator that ends a turn without reporting anything through its
     /// tools may have left a question or a result on its screen, which no
     /// one reads. Pass what it wrote to the commander.
-    fn forward_unreported_turn(self: &Arc<Self>, info: &SessionInfo, turn_started_ms: i64, answer: &str) {
+    fn forward_unreported_turn(self: &Arc<Self>, info: &SessionInfo, turn_started_ms: i64, answer: &str, cause: Cause) {
         let reported_kinds = {
             let state = self.state.lock().unwrap();
             let Ok(store) = state.deployment_store(&info.deployment) else { return };
@@ -255,16 +248,21 @@ impl Daemon {
         };
         let Some(text) = unreported_turn_message(&info.position, &reported_kinds, answer) else { return };
         let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission.clone().map(String::from), to: Some(legion_proto::COMMANDER.into()), text, answers: None };
-        self.post_as_legion(&info.deployment, entry, None).ok();
+        self.post_as_legion(&info.deployment, entry, Some(cause)).ok();
     }
 
     /// What the add-on hands its session: entries addressed to its position
     /// that no session has had yet. None when legiond doesn't know the session.
     pub fn take_deliveries(&self, session_id: &str) -> Result<Option<Vec<String>>, String> {
-        let mut state = self.state.lock().unwrap();
-        let Some(entries) = pending_entries(&state, session_id)? else { return Ok(None) };
-        let deployment = state.sessions[session_id].deployment.clone();
-        mark_handed(&mut state, &deployment, session_id, &entries)?;
+        let (position, entries) = {
+            let mut state = self.state.lock().unwrap();
+            let Some(entries) = pending_entries(&state, session_id)? else { return Ok(None) };
+            let session = &state.sessions[session_id];
+            let (deployment, position) = (session.deployment.clone(), session.position.clone());
+            mark_handed(&mut state, &deployment, session_id, &entries)?;
+            (position, entries)
+        };
+        self.announce_delivered(&position, &entries);
         Ok(Some(entries.iter().map(delivery_text).collect()))
     }
 

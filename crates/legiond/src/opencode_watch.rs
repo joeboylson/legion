@@ -2,6 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use legion_proto::{Via, LEGION};
 use tokio::task::JoinSet;
 
 use crate::{
@@ -73,7 +74,9 @@ impl Daemon {
             None => return,
         }
         let report = ActivityReport { activity, detail: None, addon_version: None, model: None, context_percent: answer.context_percent, final_answer: None };
-        self.record_activity(&question.session_id, report);
+        if let Err(error) = self.report_session(&question.session_id, report, Via::Opencode) {
+            eprintln!("{LEGION}d: {error}");
+        }
         self.hand_over_mid_turn(&question.session_id);
     }
 }
