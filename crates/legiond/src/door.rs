@@ -77,6 +77,7 @@ impl Daemon {
         let subject = Subject { deployment: Some(added.deployment.clone()), mission: added.mission.clone().map(String::from), ..Subject::default() };
         let event_id = self.events.send(EventBody::EntryAdded { entry: added.clone() }, subject, Some(cause.id()));
         self.added_events.remember(&added.deployment, added.id, event_id);
+        self.record_decisions(cause, &added, event_id);
         Ok(added)
     }
 

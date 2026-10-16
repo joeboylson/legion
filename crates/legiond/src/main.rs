@@ -23,6 +23,7 @@ mod constants;
 mod context_handover;
 mod control_adapters;
 mod daemon;
+mod decision_records;
 mod entry_filter;
 mod entry_routing;
 mod folder_commands;

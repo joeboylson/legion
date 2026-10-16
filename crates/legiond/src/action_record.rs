@@ -18,8 +18,8 @@ use std::{
     thread,
 };
 
-use legion_proto::{Envelope, Subject, LEGION};
-use legion_store::{day_of, now_ms, Store};
+use legion_proto::{Body, Envelope, EventBody, MissionId, Subject, LEGION};
+use legion_store::{day_of, now_ms, DecisionRecord, Store};
 
 use crate::{
     daemon::{Daemon, State},
@@ -58,6 +58,27 @@ fn record_store_of<'state>(state: &'state State, subject: &Subject) -> (Option<S
     deployment_store.unwrap_or((None, machine_store))
 }
 
+/// Keeps a decision, or how one turned out, in the decisions table too.
+/// A decision is kept in its deployment's store; one about none has nowhere to go.
+fn keep_decision(store: &dyn Store, deployment_id: Option<String>, envelope: &Envelope) -> Result<(), String> {
+    match (&envelope.body, deployment_id) {
+        (Body::Event(EventBody::DecisionMade { decision }), Some(deployment)) => store.add_decision(&DecisionRecord {
+            id: envelope.id,
+            at_ms: envelope.at,
+            deployment,
+            mission: envelope.subject.mission.clone().map(MissionId::new),
+            decision: decision.clone(),
+            judgment: None,
+            judged_at_ms: None,
+        }),
+        (Body::Event(EventBody::DecisionJudged { judgment }), Some(_)) => {
+            let decision_id = envelope.cause.ok_or("a judgment names the decision it judges as its cause")?;
+            store.judge_decision(decision_id, judgment, envelope.at)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Forgets what one store no longer keeps, and moves any reader that hadn't read it yet.
 fn keep_store_record(store: &dyn Store, today: i64) -> Result<(), String> {
     let retention = record_retention(&store.record_days()?, &store.reader_places()?, today, RECORD_SIZE_CAP_BYTES);
@@ -85,7 +106,8 @@ impl Daemon {
         let written = scrubbed_envelope(envelope).and_then(|scrubbed| {
             let state = self.state.lock().unwrap();
             let (deployment_id, store) = record_store_of(&state, &scrubbed.subject);
-            store.append_envelope(deployment_id.as_deref(), &scrubbed)
+            store.append_envelope(deployment_id.as_deref(), &scrubbed)?;
+            keep_decision(store, deployment_id, &scrubbed)
         });
         if let Err(error) = written {
             eprintln!("{LEGION}d: couldn't record {} {}: {error}", envelope.body.name(), envelope.id);
