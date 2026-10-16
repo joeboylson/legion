@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use legion_proto::{Activity, EntryKind, MissionStatus, NewEntry, COMMANDER, HUMAN, LEGION, STRATEGIST};
+use legion_store::now_ms;
 
 use crate::{
     constants::STRATEGIST_RESTART_GAP_MS,
@@ -13,7 +14,6 @@ use crate::{
     prompts::strategist_check_request,
     session_commands::is_busy,
     setup::{read_settings, strategist_check_minutes},
-    store::now_ms,
 };
 
 const MILLISECONDS_PER_MINUTE: i64 = 60 * 1000;

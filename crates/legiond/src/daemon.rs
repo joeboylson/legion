@@ -9,6 +9,7 @@ use std::{
 };
 
 use legion_proto::{role_of_position, Activity, Caller, Command, Entry, Event, MissionId, NewEntry, Reply, SessionInfo, HUMAN, LEGION};
+use legion_store::{now_ms, RESTARTED_FRESH_REASON};
 use tokio::sync::broadcast;
 
 use crate::context_handover::{note_request, on_turn_end, HandoverAction};
@@ -17,7 +18,7 @@ use crate::{
     channels::ChannelManager,
     activity_entries::entry_for_activity_change,
     unreported_turns::{is_announcements_only, next_turn_is_announcements_only, unreported_turn_message},
-    constants::{EVENT_BUFFER_SIZE, KNOWN_ADDON_VERSIONS, RESTARTED_FRESH_REASON},
+    constants::{EVENT_BUFFER_SIZE, KNOWN_ADDON_VERSIONS},
     entry_routing::delivery_text,
     folder_state::{read_folder_registry, FolderState},
     machine_settings::{read_machine_settings, MachineSettings},
@@ -188,7 +189,7 @@ impl Daemon {
             if report.activity == Activity::Idle {
                 session.is_answering_announcements = false;
             }
-            session.turn_started_ms = if is_turn_starting { Some(crate::store::now_ms()) } else { session.turn_started_ms };
+            session.turn_started_ms = if is_turn_starting { Some(now_ms()) } else { session.turn_started_ms };
             if is_turn_starting {
                 session.parked_entries.clear();
                 session.is_answering_announcements = session.next_turn_answers_announcements.take().unwrap_or(false);

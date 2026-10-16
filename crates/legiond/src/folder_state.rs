@@ -6,12 +6,13 @@ use std::{
 };
 
 use legion_proto::{Folder, Deployment};
+use legion_store::Store;
 
 use crate::{
-    constants::{DATABASE_FILE_NAME, FOLDERS_FOLDER_NAME, FOLDER_REGISTRY_FILE_NAME, MISSIONS_FOLDER_NAME},
+    constants::{FOLDERS_FOLDER_NAME, FOLDER_REGISTRY_FILE_NAME, MISSIONS_FOLDER_NAME},
     ids::short_hash,
     setup::{operator_names, pipeline_names, read_settings},
-    store::Store,
+    store_adapters::open_folder_store,
 };
 
 pub struct FolderState {
@@ -19,7 +20,7 @@ pub struct FolderState {
     pub name: String,
     /// Where its missions, worktrees and database live, outside the repo.
     pub outside_folder: PathBuf,
-    pub store: Store,
+    pub store: Box<dyn Store + Send>,
     pub deployments: Vec<Deployment>,
 }
 
@@ -36,7 +37,7 @@ impl FolderState {
         let outside_folder = outside_folder_for(data_folder, path, &settings.name);
         let missions_folder = outside_folder.join(MISSIONS_FOLDER_NAME);
         fs::create_dir_all(&missions_folder).map_err(|error| format!("can't create {}: {error}", missions_folder.display()))?;
-        let store = Store::open(&outside_folder.join(DATABASE_FILE_NAME))?;
+        let store = open_folder_store(&outside_folder)?;
         let folder_path = path.to_string_lossy().into_owned();
         let deployments = store.deployments()?.into_iter().map(|deployment| Deployment { folder: folder_path.clone(), ..deployment }).collect();
         Ok(FolderState { path: path.to_path_buf(), name: settings.name, outside_folder, store, deployments })

@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use legion_proto::{pipeline_label, EntryKind, NewEntry, Reply, Deployment, COMMANDER, HUMAN};
+use legion_store::now_ms;
 
 use std::path::Path;
 
-use crate::{constants::{DEPLOYMENT_CLOSED_REASON, REOPEN_WAIT_LIMIT, REOPEN_WAIT_POLL}, daemon::Daemon, git::drop_worktree, ids::new_id, naming::unique_deployment_name, setup::read_pipeline, store::now_ms};
+use crate::{constants::{DEPLOYMENT_CLOSED_REASON, REOPEN_WAIT_LIMIT, REOPEN_WAIT_POLL}, daemon::Daemon, git::drop_worktree, ids::new_id, naming::unique_deployment_name, setup::read_pipeline};
 
 impl Daemon {
     pub fn start_deployment(self: &Arc<Self>, folder_key: &str, pipeline: &str, name: Option<String>) -> Result<Reply, String> {

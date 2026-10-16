@@ -11,8 +11,9 @@ hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "server", "service", "http1", "tokio"] }
 legion-control-folder = { path = "../../adapters/control/folder" }
 legion-proto = { path = "../legion-proto" }
+legion-store = { path = "../legion-store" }
+legion-store-sqlite = { path = "../../adapters/store/sqlite" }
 portable-pty = "0.9"
-rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1.20"
@@ -24,5 +25,6 @@ vt100 = "0.15"
 
 [dev-dependencies]
 legion-client = { path = "../legion-client" }
+legion-store = { path = "../legion-store", features = ["testing"] }
 futures-util = "0.3"
 tokio-tungstenite = "0.28"

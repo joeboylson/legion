@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use legion_proto::{EntryKind, MissionId, MissionStatus, NewEntry, COMMANDER, HUMAN, LEGION};
+use legion_store::RunningSession;
 
 use crate::{
     daemon::{Daemon, PendingRestore},
     naming::operator_of_position,
     session_commands::{busy_session_count, StartRequest},
-    store::RunningSession,
 };
 
 const LEGION_RESTARTED_COMMANDER_PROMPT: &str = "Legion restarted, and you with it. Every session in the deployment was cut off; Legion is starting again, under the same name and as the machine has room, the operator holding each started mission and every operator that was on a handed-off one. Operators that had finished their step on a started mission don't come back: start any of them again if the work still needs them. Read the deployment log and the missions with your tools, and carry on from there.";

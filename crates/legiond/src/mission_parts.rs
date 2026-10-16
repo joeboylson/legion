@@ -7,12 +7,12 @@
 use std::path::{Path, PathBuf};
 
 use legion_proto::{EntryKind, MissionId, NewEntry, Part, Reply, COMMANDER, LEGION};
+use legion_store::PartCheckout;
 
 use crate::{
     constants::{PART_REMOVED_REASON, WORKTREES_FOLDER_NAME},
     daemon::Daemon,
     git::{create_part_worktree, is_git_repo, merge_branch, remove_worktree, MergeOutcome},
-    store::PartCheckout,
 };
 
 /// A part's branch. Not `<mission branch>/part-1`: git can't keep a branch

@@ -8,7 +8,7 @@ use legion_proto::MissionId;
 use rusqlite::{params, Connection};
 use ulid::Generator;
 
-use crate::store::SCHEMA;
+use crate::schema::SCHEMA;
 
 /// Tables that named missions by number, renamed out of the way while the
 /// schema makes them anew, then copied across. Each copy reads the old table
@@ -145,10 +145,11 @@ mod tests {
     use std::path::PathBuf;
 
     use legion_proto::{EntryKind, LogFilter, MissionStatus, NewEntry};
+    use legion_store::Store;
     use ulid::Ulid;
 
     use super::*;
-    use crate::store::Store;
+    use crate::SqliteStore;
 
     /// The schema as it was while missions had numbers.
     const NUMBERED_SCHEMA: &str = "
@@ -207,7 +208,7 @@ mod tests {
         path
     }
 
-    fn mission_ids_of(store: &Store) -> Vec<MissionId> {
+    fn mission_ids_of(store: &SqliteStore) -> Vec<MissionId> {
         [store.mission_ids("a").unwrap(), store.mission_ids("b").unwrap()].concat()
     }
 
@@ -226,7 +227,7 @@ mod tests {
     #[test]
     fn a_numbered_database_converts_every_table_in_number_order() {
         let path = numbered_database("converts");
-        let store = Store::open(&path).unwrap();
+        let store = SqliteStore::open(&path).unwrap();
 
         let missions = [store.missions("a").unwrap(), store.missions("b").unwrap()].concat();
         let titles: Vec<&str> = missions.iter().map(|mission| mission.title.as_str()).collect();
@@ -276,8 +277,8 @@ mod tests {
     #[test]
     fn opening_a_converted_database_again_changes_nothing() {
         let path = numbered_database("again");
-        let first_ids = mission_ids_of(&Store::open(&path).unwrap());
-        let reopened = Store::open(&path).unwrap();
+        let first_ids = mission_ids_of(&SqliteStore::open(&path).unwrap());
+        let reopened = SqliteStore::open(&path).unwrap();
         assert_eq!(mission_ids_of(&reopened), first_ids);
         let entry_missions: Vec<Option<MissionId>> = reopened.entries("a", &LogFilter::default()).unwrap().into_iter().map(|entry| entry.mission).collect();
         assert_eq!(entry_missions[..2], [Some(first_ids[0].clone()), Some(first_ids[1].clone())]);
@@ -287,7 +288,7 @@ mod tests {
     #[test]
     fn a_new_database_starts_on_the_current_schema() {
         let path = database_path("new");
-        drop(Store::open(&path).unwrap());
+        drop(SqliteStore::open(&path).unwrap());
         let database = Connection::open(&path).unwrap();
         let schema_version: i64 = database.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(schema_version, 1);

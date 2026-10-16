@@ -6,11 +6,11 @@ use std::{
 };
 
 use legion_proto::{role_of_position, Activity, Deployment, Entry, EntryKind, LogFilter, MissionId, NewEntry, Reply, Role, SessionInfo, COMMANDER, STRATEGIST};
+use legion_store::PartCheckout;
 
 use crate::{
     shared_tools::{shared_tools, shared_tools_folder},
     mission_parts::{part_first_prompt, part_instructions},
-    store::PartCheckout,
     constants::{STOPPED_ON_REQUEST_REASON, STRATEGIST_DISALLOWED_TOOLS, DEFAULT_OPERATOR_COPY_LIMIT, PROMPTS_FOLDER_NAME, MISSION_BRANCH_PREFIX, RECENT_POSTMORTEM_COUNT, WORKTREES_FOLDER_NAME},
     daemon::{Daemon, State},
     entry_filter::briefing_history,

@@ -10,6 +10,7 @@ use std::{
 };
 
 use legion_proto::{Activity, MissionId, SessionInfo, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET, LEGION};
+use legion_store::RunningSession;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
 use crate::{
@@ -27,7 +28,6 @@ use crate::{
     opencode_state::Progress,
     session_programs::SessionProgram,
     setup::PermissionMode,
-    store::RunningSession,
     terminal_key::TerminalKey,
 };
 

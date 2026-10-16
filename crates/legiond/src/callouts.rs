@@ -6,13 +6,13 @@
 use std::{fs, path::Path, path::PathBuf};
 
 use legion_proto::{EntryKind, NewEntry, Reply};
+use legion_store::now_ms;
 
 use crate::{
     daemon::Daemon,
     git::{commit_paths, is_git_repo},
     prompts::ToolNaming,
     setup::setup_folder,
-    store::now_ms,
 };
 
 pub const CALLOUTS_FILE_NAME: &str = "callouts.md";

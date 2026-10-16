@@ -1,0 +1,14 @@
+[package]
+name = "legion-store-sqlite"
+version = "0.1.0"
+edition = "2021"
+description = "Legion's SQLite store adapter: a deployment's missions and log in one SQLite file."
+
+[dependencies]
+legion-proto = { path = "../../../crates/legion-proto" }
+legion-store = { path = "../../../crates/legion-store" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+ulid = "=1.1.3"
+
+[dev-dependencies]
+legion-store = { path = "../../../crates/legion-store", features = ["testing"] }

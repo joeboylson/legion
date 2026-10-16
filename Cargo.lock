@@ -2117,6 +2117,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "legion-store"
+version = "0.1.0"
+dependencies = [
+ "legion-proto",
+]
+
+[[package]]
+name = "legion-store-sqlite"
+version = "0.1.0"
+dependencies = [
+ "legion-proto",
+ "legion-store",
+ "rusqlite",
+ "ulid",
+]
+
+[[package]]
 name = "legiond"
 version = "0.1.0"
 dependencies = [
@@ -2128,8 +2145,9 @@ dependencies = [
  "legion-client",
  "legion-control-folder",
  "legion-proto",
+ "legion-store",
+ "legion-store-sqlite",
  "portable-pty",
- "rusqlite",
  "serde",
  "serde_json",
  "serde_path_to_error",

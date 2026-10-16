@@ -5,6 +5,7 @@
 use std::{collections::HashMap, sync::{atomic::Ordering, Arc}, time::Duration};
 
 use legion_proto::{role_of_position, EntryKind, LogFilter, MissionId, NewEntry, Role, COMMANDER, HUMAN, LEGION, STRATEGIST};
+use legion_store::{ended_text, now_ms, LEGIOND_STOPPED_REASON};
 
 use crate::{
     stalled_work::{stall_reminder, stalls, works_on_mission, MissionView, Stall},
@@ -12,11 +13,10 @@ use crate::{
     setup::{read_operator, read_pipeline},
     check_ins::{check_in_request, is_check_in_due},
     context_handover::{fresh_start_prompt, HandoverPhase},
-    constants::{DEPLOYMENT_CLOSED_REASON, LEGIOND_STOPPED_REASON, MISSION_FINISHED_REASON, SECONDS_PER_MINUTE, COMMANDER_RESTART_GAP_MS, DEFAULT_OPERATOR_COPY_LIMIT, MAX_WORKAROUND_ATTEMPTS, SESSION_START_GRACE},
+    constants::{DEPLOYMENT_CLOSED_REASON, MISSION_FINISHED_REASON, SECONDS_PER_MINUTE, COMMANDER_RESTART_GAP_MS, DEFAULT_OPERATOR_COPY_LIMIT, MAX_WORKAROUND_ATTEMPTS, SESSION_START_GRACE},
     daemon::Daemon,
     naming::operator_of_position,
     sessions::Session,
-    store::now_ms,
     terminal_key::TerminalKey,
 };
 
@@ -43,14 +43,6 @@ pub fn end_mission_sessions(sessions: &mut HashMap<String, Session>, deployment_
         .values_mut()
         .filter(|session| session.deployment == deployment_id && session.mission.as_ref() == Some(mission))
         .try_for_each(|session| session.stop(MISSION_FINISHED_REASON))
-}
-
-/// A session Legion stopped says why, never an exit status: the kill made it up.
-pub fn ended_text(position: &str, stopped_because: Option<&str>, how_it_ended: &str) -> String {
-    match stopped_because {
-        Some(reason) => format!("{position}'s session stopped ({reason})"),
-        None => format!("{position}'s session ended ({how_it_ended})"),
-    }
 }
 
 pub fn minutes_label(minutes: u64) -> String {
@@ -286,8 +278,10 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
+    use legion_store::RESTARTED_FRESH_REASON;
+
     use super::*;
-    use crate::constants::{DEPLOYMENT_CLOSED_REASON, PART_REMOVED_REASON, RESTARTED_FRESH_REASON, STOPPED_ON_REQUEST_REASON};
+    use crate::constants::{DEPLOYMENT_CLOSED_REASON, PART_REMOVED_REASON, STOPPED_ON_REQUEST_REASON};
 
     #[test]
     fn a_session_legion_stopped_says_why_and_no_exit_status() {

@@ -9,8 +9,9 @@ use std::{
 };
 
 use legion_proto::{ChannelLogEntry, ChannelLogKind};
+use legion_store::now_ms;
 
-use crate::{constants::CHANNEL_LOG_FILE_NAME, store::now_ms};
+use crate::constants::CHANNEL_LOG_FILE_NAME;
 
 pub struct ChannelLog {
     path: PathBuf,

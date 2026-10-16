@@ -42,11 +42,8 @@ pub fn new_mission_id() -> Result<MissionId, String> {
     Ok(MissionId::new(ulid.to_string()))
 }
 
-/// A made-up mission ID for tests, the same each time for the same number.
 #[cfg(test)]
-pub fn test_mission_id(number: u32) -> MissionId {
-    MissionId::new(format!("01JA2B3C4D5E6F7G8H9J{number:06}"))
-}
+pub use legion_store::testing::test_mission_id;
 
 #[cfg(test)]
 mod tests {

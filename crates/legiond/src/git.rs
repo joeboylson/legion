@@ -8,7 +8,9 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::{constants::CHECK_OUTPUT_TAIL_LINES, store::Worktree};
+use legion_store::Worktree;
+
+use crate::constants::CHECK_OUTPUT_TAIL_LINES;
 
 fn git_output(folder: &Path, arguments: &[&str]) -> Result<Output, String> {
     Command::new("git").arg("-C").arg(folder).args(arguments).output().map_err(|error| format!("can't run git: {error}"))

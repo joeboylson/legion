@@ -1,0 +1,12 @@
+[package]
+name = "legion-store"
+version = "0.1.0"
+edition = "2021"
+description = "What a Legion storage adapter promises: the Store trait, its records, and the behavior every adapter must pass."
+
+[dependencies]
+legion-proto = { path = "../legion-proto" }
+
+[features]
+# The shared behavior suite, for an adapter's tests: `store_behavior_tests!`.
+testing = []
