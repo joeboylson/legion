@@ -5,10 +5,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use legion_proto::{
-    command_actions::{action_from_command, event_from_envelope},
-    Action, ActionResult, Actor, Body, Caller, Command, Envelope, Outcome, Reply, ServerMessage, Subject, Via, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET, NAME,
-};
+use legion_proto::{Action, ActionResult, Actor, Body, Caller, Envelope, Outcome, Reply, Subject, Via, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET, NAME};
 use tokio::{net::UnixStream, time::timeout};
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
@@ -100,12 +97,6 @@ impl Client {
     }
 
     /// Asks once and waits as long as it takes: for the command line, which a person can stop.
-    pub async fn ask(&mut self, command: Command) -> Result<Reply, String> {
-        let (action, subject) = action_from_command(command);
-        self.ask_action(action, subject).await
-    }
-
-    /// Like `ask`, for an action and what it's about.
     pub async fn ask_action(&mut self, action: Action, subject: Subject) -> Result<Reply, String> {
         let envelope = self.envelope_for(action, subject);
         self.ask_envelope(envelope).await
@@ -124,8 +115,7 @@ impl Client {
     /// legiond doesn't run the call twice; a call that took too long isn't
     /// retried, and its connection is dropped so its late answer can't be
     /// read as a later call's.
-    pub async fn ask_within(&mut self, command: Command, limit: Duration) -> Result<Reply, String> {
-        let (action, subject) = action_from_command(command);
+    pub async fn ask_action_within(&mut self, action: Action, subject: Subject, limit: Duration) -> Result<Reply, String> {
         let envelope = self.envelope_for(action, subject);
         let tries = async {
             match self.try_ask(&envelope).await {
@@ -183,22 +173,6 @@ impl Client {
                 .map_err(|error| error.to_string())?;
             if let Message::Text(text) = message {
                 return serde_json::from_str(&text).map_err(|error| format!("can't read {NAME}d's message: {error}"));
-            }
-        }
-    }
-
-    /// The next result or event, as today's message, for callers not yet on
-    /// envelopes. Events today's messages can't say are skipped.
-    pub async fn next_message(&mut self) -> Result<ServerMessage, String> {
-        loop {
-            let envelope = self.next_envelope().await?;
-            let message = match envelope.body {
-                Body::Result(ActionResult { reply_to, outcome, .. }) => Some(ServerMessage::Reply { id: reply_to.map(|id| id.to_string()).unwrap_or_default(), outcome }),
-                Body::Event(_) => event_from_envelope(envelope).map(|event| ServerMessage::Event { event }),
-                Body::Action(_) => None,
-            };
-            if let Some(message) = message {
-                return Ok(message);
             }
         }
     }
@@ -282,7 +256,7 @@ mod tests {
     async fn a_legiond_that_never_replies_ends_in_an_error() {
         let legiond = fake_legiond("silent", vec![Behaviour::Silent]);
         let mut client = Client::at(legiond.socket_path.clone());
-        let error = client.ask_within(Command::Ping, TEST_LIMIT).await.unwrap_err();
+        let error = client.ask_action_within(Action::LegionPing {}, Subject::default(), TEST_LIMIT).await.unwrap_err();
         assert!(error.starts_with("Legion didn't answer:"), "{error}");
         assert!(client.websocket.is_none(), "a timed-out connection must not be reused");
     }
@@ -291,15 +265,15 @@ mod tests {
     async fn the_call_after_a_timeout_uses_a_fresh_connection() {
         let legiond = fake_legiond("after-timeout", vec![Behaviour::Silent]);
         let mut client = Client::at(legiond.socket_path.clone());
-        client.ask_within(Command::Ping, TEST_LIMIT).await.unwrap_err();
-        assert!(matches!(client.ask_within(Command::Ping, TEST_LIMIT).await, Ok(Reply::Pong { .. })));
+        client.ask_action_within(Action::LegionPing {}, Subject::default(), TEST_LIMIT).await.unwrap_err();
+        assert!(matches!(client.ask_action_within(Action::LegionPing {}, Subject::default(), TEST_LIMIT).await, Ok(Reply::Pong { .. })));
     }
 
     #[tokio::test]
     async fn a_dropped_connection_is_retried_once_with_the_same_id() {
         let mut legiond = fake_legiond("dropped-once", vec![Behaviour::Drop]);
         let mut client = Client::at(legiond.socket_path.clone());
-        assert!(matches!(client.ask_within(Command::Ping, TEST_LIMIT).await, Ok(Reply::Pong { .. })));
+        assert!(matches!(client.ask_action_within(Action::LegionPing {}, Subject::default(), TEST_LIMIT).await, Ok(Reply::Pong { .. })));
         let (first, second) = (legiond.envelopes_seen.recv().await.unwrap(), legiond.envelopes_seen.recv().await.unwrap());
         assert_eq!(first.id, second.id);
     }
@@ -308,23 +282,23 @@ mod tests {
     async fn a_connection_dropped_twice_is_an_error() {
         let legiond = fake_legiond("dropped-twice", vec![Behaviour::Drop, Behaviour::Drop]);
         let mut client = Client::at(legiond.socket_path.clone());
-        let error = client.ask_within(Command::Ping, TEST_LIMIT).await.unwrap_err();
+        let error = client.ask_action_within(Action::LegionPing {}, Subject::default(), TEST_LIMIT).await.unwrap_err();
         assert!(error.starts_with("Legion didn't answer:"), "{error}");
     }
 
     #[tokio::test]
     async fn no_legiond_is_an_error_not_a_hang() {
         let mut client = Client::at(PathBuf::from("/tmp/lgc-nothing-here.sock"));
-        let error = client.ask_within(Command::Ping, TEST_LIMIT).await.unwrap_err();
+        let error = client.ask_action_within(Action::LegionPing {}, Subject::default(), TEST_LIMIT).await.unwrap_err();
         assert!(error.starts_with("Legion didn't answer: can't reach"), "{error}");
     }
 
     #[tokio::test]
-    async fn a_command_goes_out_as_its_action_from_whoever_the_client_is() {
+    async fn an_action_goes_out_from_whoever_the_client_is() {
         let mut legiond = fake_legiond("as-action", vec![]);
         let caller = Caller { deployment: "d_4f2".into(), position: "builder".into() };
         let mut client = Client::at_as(legiond.socket_path.clone(), Some(caller.clone())).via(Via::Mcp);
-        client.ask(Command::MissionList { deployment: "d_4f2".into() }).await.unwrap();
+        client.ask_action(Action::MissionList {}, Subject::in_deployment("d_4f2")).await.unwrap();
         let sent = legiond.envelopes_seen.recv().await.unwrap();
         assert!(matches!(sent.body, Body::Action(Action::MissionList {})));
         assert_eq!(sent.subject.deployment.as_deref(), Some("d_4f2"));

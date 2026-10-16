@@ -7,7 +7,7 @@ use std::path::Path;
 
 use common::ThrowawayLegion;
 use futures_util::{SinkExt, StreamExt};
-use legion_proto::{Action, ActionResult, Actor, Body, Command, Envelope, Outcome, Reply, Subject, Via};
+use legion_proto::{Action, ActionResult, Actor, Body, Envelope, Outcome, Reply, Subject, Via};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
@@ -49,6 +49,6 @@ async fn a_repeated_id_adds_one_mission_and_gets_the_same_result() {
     assert!(matches!(first.outcome, Outcome::Ok(Reply::Missions { .. })), "{first:?}");
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
     assert_eq!(first.reply_to, Some(add.id));
-    let Reply::Missions { missions } = legion.send(Command::MissionList { deployment: deployment.clone() }).await else { panic!("no missions") };
+    let Reply::Missions { missions } = legion.send(Action::MissionList {}, Subject::in_deployment(deployment.clone())).await else { panic!("no missions") };
     assert_eq!(missions.len(), 2, "the start's mission and one \"once\"");
 }

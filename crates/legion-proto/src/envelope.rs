@@ -246,6 +246,28 @@ pub struct Subject {
     pub position: Option<String>,
 }
 
+impl Subject {
+    pub fn in_folder(folder: impl Into<String>) -> Subject {
+        Subject { folder: Some(folder.into()), ..Subject::default() }
+    }
+
+    pub fn in_deployment(deployment: impl Into<String>) -> Subject {
+        Subject { deployment: Some(deployment.into()), ..Subject::default() }
+    }
+
+    pub fn on_mission(self, mission: impl Into<String>) -> Subject {
+        Subject { mission: Some(mission.into()), ..self }
+    }
+
+    pub fn on_part(self, part: u32) -> Subject {
+        Subject { part: Some(part), ..self }
+    }
+
+    pub fn at_position(self, position: impl Into<String>) -> Subject {
+        Subject { position: Some(position.into()), ..self }
+    }
+}
+
 /// The name a value of an adjacently tagged enum serializes under.
 fn serialized_name(value: &impl Serialize) -> String {
     serde_json::to_value(value)
@@ -344,7 +366,7 @@ pub enum Action {
     /// Types straight into a session's terminal.
     #[serde(rename = "session.input")]
     SessionInput { text: String },
-    /// What a session says about itself (the add-on's report). Not taken yet.
+    /// What a session says about itself: the add-on's or OpenCode's report.
     #[serde(rename = "session.report")]
     SessionReport { activity: Activity, detail: Option<String>, addon_version: Option<String>, model: Option<String>, context_percent: Option<u8>, final_answer: Option<String> },
     /// Adds an entry to the deployment log; `subject.mission` is its mission.
@@ -435,7 +457,7 @@ impl Action {
 pub enum EventBody {
     #[serde(rename = "entry.added")]
     EntryAdded { entry: Entry },
-    /// An entry was handed to the session `subject.position` names. Not sent yet.
+    /// An entry was handed to the session `subject.position` names.
     #[serde(rename = "entry.delivered")]
     EntryDelivered { entry: Entry },
     #[serde(rename = "session.changed")]
@@ -458,6 +480,8 @@ impl EventBody {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn round_trip_json(envelope: &Envelope) -> serde_json::Value {
@@ -582,6 +606,137 @@ mod tests {
         assert!(reads.iter().all(Action::is_read));
         let changes = [Action::MissionAdd { title: "t".into(), body: "b".into() }, Action::SessionKey { key: "enter".into() }, Action::MissionFinish {}];
         assert!(!changes.iter().any(Action::is_read));
+    }
+
+    const ACTIONS_DOC: &str = include_str!("../../../docs/actions.md");
+    /// A name's row in docs/actions.md starts with it in backticks.
+    const ROW_START: &str = "| `";
+
+    /// One of every action, each with what it's about.
+    fn every_action() -> Vec<(Action, Subject)> {
+        let deployment = || Subject::in_deployment("d_4f2");
+        let mission = || deployment().on_mission("BNCD7Q");
+        let position = || deployment().at_position("builder");
+        let folder = || Subject::in_folder("/repo");
+        let report = Action::SessionReport { activity: Activity::Idle, detail: None, addon_version: None, model: None, context_percent: None, final_answer: None };
+        let handoff = Action::EntryPost { kind: EntryKind::Handoff, to: Some("reviewer".into()), text: "ready".into(), answers: None };
+        vec![
+            (Action::LegionPing {}, Subject::default()),
+            (Action::EventsWatch {}, Subject::default()),
+            (Action::FolderAdd {}, folder()),
+            (Action::FolderList {}, Subject::default()),
+            (Action::FolderRead {}, folder()),
+            (Action::FolderRemove {}, folder()),
+            (Action::SettingsSet { check: Some("npm test".into()), permission_mode: None }, folder()),
+            (Action::OperatorAdd { name: "builder".into(), definition: "Builds.".into(), limit: Some(2) }, folder()),
+            (Action::OperatorRemove { name: "builder".into() }, folder()),
+            (Action::OperatorSet { name: "builder".into(), limit: None, model: Some("opus".into()), permission_mode: None }, folder()),
+            (Action::OperatorDefine { name: "builder".into(), definition: "Builds.".into() }, folder()),
+            (Action::PipelineAdd { name: "feature".into(), operators: vec!["builder".into()], in_order: true }, folder()),
+            (Action::PipelineEdit { name: "feature".into(), text: "builder -> done".into() }, folder()),
+            (Action::PipelineRemove { name: "feature".into() }, folder()),
+            (Action::DeploymentStart { pipeline: "feature".into(), name: None }, folder()),
+            (Action::DeploymentList {}, Subject::default()),
+            (Action::DeploymentRename { name: "main".into() }, deployment()),
+            (Action::DeploymentRepipe { pipeline: "none".into() }, deployment()),
+            (Action::DeploymentClose {}, deployment()),
+            (Action::DeploymentReopen {}, deployment()),
+            (Action::DeploymentDelete {}, deployment()),
+            (Action::MissionAdd { title: "t".into(), body: "b".into() }, deployment()),
+            (Action::MissionList {}, deployment()),
+            (Action::MissionRead {}, mission()),
+            (Action::MissionFinish {}, mission()),
+            (Action::MissionDone { why: "checked".into() }, mission()),
+            (Action::MissionSplit { parts: vec!["a".into(), "b".into()] }, mission()),
+            (Action::PartFinish { note: "merged".into() }, mission().on_part(2)),
+            (Action::SessionStart { operator: "builder".into(), prompt: None }, mission().on_part(1)),
+            (Action::SessionStop {}, position()),
+            (Action::SessionList {}, deployment()),
+            (Action::SessionScreen {}, position()),
+            (Action::SessionKey { key: "enter".into() }, position()),
+            (Action::SessionInput { text: "y".into() }, position()),
+            (report, mission().at_position("builder")),
+            (handoff, mission()),
+            (Action::LogRead { filter: LogFilter::default() }, deployment()),
+            (Action::ToolShare { file: "tool.sh".into(), summary: "s".into() }, deployment()),
+            (Action::ToolboxRead { tool: None }, deployment()),
+            (Action::CalloutAdd { text: "heads up".into() }, deployment()),
+            (Action::CalloutList {}, deployment()),
+            (Action::ChannelOpen { port: 4620, key: None }, Subject::default()),
+            (Action::ChannelClose {}, Subject::default()),
+            (Action::ChannelSubscribe { address: "host:4620".into(), key: "k".into() }, Subject::default()),
+            (Action::ChannelUnsubscribe { address: "host:4620".into() }, Subject::default()),
+            (Action::ChannelStatus {}, Subject::default()),
+            (Action::ChannelDeployments {}, deployment()),
+            (Action::ChannelDescribe { text: "we build".into() }, deployment()),
+            (Action::ChannelSend { to: "m/d".into(), text: "hi".into() }, deployment()),
+            (Action::ChannelLog { limit: 10 }, Subject::default()),
+            (Action::ChannelSwitch { send: Some(ChannelSwitch::Free), receive: None }, deployment()),
+            (Action::HooksTrust {}, folder()),
+            (Action::HooksStatus {}, folder()),
+        ]
+    }
+
+    fn sample_entry() -> Entry {
+        Entry { id: 1, deployment: "d_4f2".into(), at_ms: 0, mission: None, from: "admin".into(), to: None, kind: EntryKind::Note, text: "n".into(), answers: None }
+    }
+
+    fn every_event() -> Vec<EventBody> {
+        let session = SessionInfo { deployment: "d_4f2".into(), position: "builder".into(), mission: None, activity: Activity::Idle, can_see_state: true, detail: None, is_stuck_starting: false, model: None, context_percent: None, part: None };
+        let channel_entry = ChannelLogEntry { id: 1, at_ms: 0, kind: crate::ChannelLogKind::Sent, machine: None, from: None, to: None, text: "t".into() };
+        vec![
+            EventBody::EntryAdded { entry: sample_entry() },
+            EventBody::EntryDelivered { entry: sample_entry() },
+            EventBody::SessionChanged { session },
+            EventBody::ChannelsChanged { channels: Channels::default() },
+            EventBody::ChannelLogged { entry: channel_entry },
+            EventBody::SetupChanged {},
+        ]
+    }
+
+    fn documented_names() -> BTreeSet<String> {
+        ACTIONS_DOC
+            .lines()
+            .filter_map(|line| line.strip_prefix(ROW_START)?.split('`').next().map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn docs_actions_lists_every_name_and_no_other() {
+        let action_names: Vec<String> = every_action().into_iter().map(|(action, _)| action.name()).collect();
+        let distinct_actions: BTreeSet<&String> = action_names.iter().collect();
+        assert_eq!(distinct_actions.len(), action_names.len(), "an action is listed twice");
+        let event_names = every_event().into_iter().map(|event| event.name());
+        let every_name: BTreeSet<String> = action_names.into_iter().chain(event_names).collect();
+        assert_eq!(documented_names(), every_name);
+    }
+
+    #[test]
+    fn names_are_noun_dot_verb() {
+        documented_names().iter().for_each(|name| {
+            let parts: Vec<&str> = name.split('.').collect();
+            assert!(parts.len() == 2 && parts.iter().all(|part| !part.is_empty() && part.chars().all(|letter| letter.is_ascii_lowercase())), "{name}");
+        });
+    }
+
+    #[test]
+    fn every_envelope_survives_a_json_round_trip() {
+        let actions = every_action().into_iter().map(|(action, subject)| admin_action(action, subject));
+        let events = every_event().into_iter().map(|event| Envelope::new(Actor::legion("m"), Subject::default(), Body::Event(event)));
+        let result = Envelope::new(Actor::legion("m"), Subject::default(), Body::Result(ActionResult { name: "legion.ping".into(), reply_to: None, outcome: Outcome::Error("e".into()) }));
+        actions.chain(events).chain(std::iter::once(result)).for_each(|envelope| {
+            let json = serde_json::to_value(&envelope).unwrap();
+            assert_eq!(round_trip_json(&envelope), json);
+        });
+    }
+
+    #[test]
+    fn ids_go_in_the_subject() {
+        let part = Subject::in_deployment("d").on_mission("BNCD7Q").on_part(2);
+        assert_eq!(part, Subject { deployment: Some("d".into()), mission: Some("BNCD7Q".into()), part: Some(2), ..Subject::default() });
+        let post = Action::EntryPost { kind: EntryKind::Note, to: None, text: "n".into(), answers: None };
+        assert_eq!(serde_json::to_value(&post).unwrap()["data"], serde_json::json!({ "kind": "note", "to": null, "text": "n", "answers": null }));
+        assert_eq!(Subject::in_folder("/repo"), Subject { folder: Some("/repo".into()), ..Subject::default() });
     }
 
     #[test]

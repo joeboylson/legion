@@ -1,6 +1,6 @@
 //! `status`: what's going on in this Legion, or in every one with --all.
 
-use legion_proto::{pipeline_label, Channels, Command, Deployment, FolderDetail, LogFilter, MissionStatus, Reply, NAME};
+use legion_proto::{pipeline_label, Action, Channels, Deployment, FolderDetail, LogFilter, MissionStatus, Reply, Subject, NAME};
 
 use crate::{
     context::{open_deployments, Context},
@@ -46,10 +46,11 @@ async fn folder_status(ctx: &mut Context, detail: &FolderDetail) -> Result<Strin
 }
 
 async fn deployment_status(ctx: &mut Context, deployment: &Deployment) -> Result<String, String> {
-    let Reply::Sessions { sessions } = ctx.send(Command::SessionList { deployment: Some(deployment.id.clone()) }).await? else { return Err("unexpected reply".into()) };
-    let Reply::Missions { missions } = ctx.send(Command::MissionList { deployment: deployment.id.clone() }).await? else { return Err("unexpected reply".into()) };
+    let in_deployment = Subject::in_deployment(deployment.id.clone());
+    let Reply::Sessions { sessions } = ctx.send(Action::SessionList {}, in_deployment.clone()).await? else { return Err("unexpected reply".into()) };
+    let Reply::Missions { missions } = ctx.send(Action::MissionList {}, in_deployment.clone()).await? else { return Err("unexpected reply".into()) };
     let open_questions = LogFilter { open_questions: true, ..Default::default() };
-    let Reply::Entries { entries } = ctx.send(Command::Log { deployment: deployment.id.clone(), filter: open_questions }).await? else { return Err("unexpected reply".into()) };
+    let Reply::Entries { entries } = ctx.send(Action::LogRead { filter: open_questions }, in_deployment).await? else { return Err("unexpected reply".into()) };
     let title = format!("{} {} · {}", console::style("●").green(), console::style(&deployment.name).bold(), pipeline_label(&deployment.pipeline));
     let name = deployment.name.clone();
     let (finished, going): (Vec<_>, Vec<_>) = missions.into_iter().partition(|mission| mission.status == MissionStatus::Done);
@@ -61,8 +62,8 @@ async fn deployment_status(ctx: &mut Context, deployment: &Deployment) -> Result
     };
     let questions_part = match entries.len() {
         0 => String::new(),
-        1 => format!("\n{} 1 question waiting on you: `{NAME} answer`", console::style("!").red().bold()),
-        count => format!("\n{} {count} questions waiting on you: `{NAME} answer`", console::style("!").red().bold()),
+        1 => format!("\n{} 1 question waiting on you: `{NAME} entry post`", console::style("!").red().bold()),
+        count => format!("\n{} {count} questions waiting on you: `{NAME} entry post`", console::style("!").red().bold()),
     };
     Ok(format!("{title}\n{}\n{missions_part}{questions_part}", sessions_table(&sessions, &|_| name.clone())))
 }
@@ -78,7 +79,7 @@ fn channels_line(channels: &Channels) -> Option<String> {
 }
 
 async fn every_status(ctx: &mut Context) -> Result<String, String> {
-    let Reply::Folders { folders } = ctx.send(Command::FolderList).await? else { return Err("unexpected reply".into()) };
+    let Reply::Folders { folders } = ctx.send(Action::FolderList {}, Subject::default()).await? else { return Err("unexpected reply".into()) };
     let mut blocks = Vec::new();
     let mut quiet = Vec::new();
     for folder in folders {
@@ -100,7 +101,7 @@ async fn every_status(ctx: &mut Context) -> Result<String, String> {
     if !quiet.is_empty() {
         blocks.push(format!("{} {}", console::style("Nothing running in:").dim(), quiet.join(", ")));
     }
-    if let Ok(Reply::Channels { channels }) = ctx.send(Command::ChannelStatus).await {
+    if let Ok(Reply::Channels { channels }) = ctx.send(Action::ChannelStatus {}, Subject::default()).await {
         blocks.extend(channels_line(&channels));
     }
     Ok(blocks.join("\n\n"))

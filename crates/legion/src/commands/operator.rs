@@ -1,11 +1,11 @@
-//! `operator`: add, edit, remove or list the folder's operators.
+//! `operator`: add, set, define, remove or list the folder's operators.
 
-use legion_proto::{Command, FolderDetail, NAME};
+use legion_proto::{Action, FolderDetail, Subject, NAME};
 
 use crate::{
     arguments::OperatorAction,
     ask::{item, Item},
-    commands::{open_in_editor, setup::pick_mode, show},
+    commands::{open_in_editor, settings::pick_mode, show},
     context::Context,
     pretty::{operators_table, summary},
 };
@@ -50,10 +50,10 @@ pub async fn add(ctx: &mut Context, folder: &str, inputs: OperatorInputs) -> Res
     let copies = ctx.ask.text_or_default(inputs.limit.map(|limit| limit.to_string()), "How many copies may run at once?", DEFAULT_COPIES)?;
     let limit: u32 = copies.trim().parse().map_err(|_| format!("{copies:?} isn't a number"))?;
     let model = pick_model(ctx, inputs.model)?;
-    ctx.send(Command::OperatorAdd { folder: folder.to_string(), name: name.clone(), definition, limit: (limit != 1).then_some(limit) }).await?;
+    ctx.send(Action::OperatorAdd { name: name.clone(), definition, limit: (limit != 1).then_some(limit) }, Subject::in_folder(folder)).await?;
     if model != "default" || inputs.mode.is_some() {
         let model = (model != "default").then_some(model);
-        ctx.send(Command::OperatorSet { folder: folder.to_string(), name: name.clone(), limit: None, model, permission_mode: inputs.mode }).await?;
+        ctx.send(Action::OperatorSet { name: name.clone(), limit: None, model, permission_mode: inputs.mode }, Subject::in_folder(folder)).await?;
     }
     Ok(name)
 }
@@ -72,58 +72,60 @@ pub async fn run(ctx: &mut Context, action: Option<OperatorAction>, inputs: Oper
             ctx.ask.success(format!("added {name}; deployments with no pipeline have it from now on"));
             Ok(())
         }
-        OperatorAction::Edit => {
+        OperatorAction::Set => {
             let empty = format!("no operators yet: add one with `{NAME} operator add`");
             let name = ctx.ask.pick(inputs.name, "Which operator?", operator_items(&detail), "--name", &empty)?;
-            if inputs.limit.is_some() || inputs.model.is_some() || inputs.mode.is_some() {
-                let reply = ctx.send(Command::OperatorSet { folder, name, limit: inputs.limit, model: inputs.model, permission_mode: inputs.mode }).await?;
-                show(&reply);
-                return Ok(());
+            let set = match (inputs.limit, inputs.model, inputs.mode) {
+                (None, None, None) if !ctx.ask.is_interactive() => return Err("say what to set: --limit, --model or --mode".into()),
+                (None, None, None) => ask_setting(ctx, &detail, name)?,
+                (limit, model, permission_mode) => Action::OperatorSet { name, limit, model, permission_mode },
+            };
+            show(&ctx.send(set, Subject::in_folder(folder)).await?);
+            Ok(())
+        }
+        OperatorAction::Define => {
+            let empty = format!("no operators yet: add one with `{NAME} operator add`");
+            let name = ctx.ask.pick(inputs.name, "Which operator?", operator_items(&detail), "--name", &empty)?;
+            if inputs.text.is_none() && inputs.file.is_none() && ctx.ask.is_interactive() {
+                return open_in_editor(&std::path::Path::new(&folder).join(format!(".{NAME}/operators/{name}/definition.md")));
             }
-            if !ctx.ask.is_interactive() {
-                return Err("say what to change: --limit, --model or --mode".into());
-            }
-            let current = detail.operators.iter().find(|operator| operator.name == name);
-            let what = ctx.ask.pick(
-                None,
-                "What should change?",
-                vec![
-                    item("definition", "What it does", "opens in your editor"),
-                    item("copies", "Copies", format!("now {}", current.map_or(1, |operator| operator.copy_limit))),
-                    item("model", "Model", format!("now {}", current.and_then(|operator| operator.model.clone()).unwrap_or_else(|| "default".into()))),
-                    item("mode", "Permission mode", format!("now {}", current.and_then(|operator| operator.permission_mode.clone()).unwrap_or_else(|| "the folder's".into()))),
-                ],
-                "",
-                "",
-            )?;
-            match what {
-                "definition" => open_in_editor(&std::path::Path::new(&folder).join(format!(".{NAME}/operators/{name}/definition.md"))),
-                "copies" => {
-                    let copies = ctx.ask.text(None, "How many copies may run at once?", "2", "--limit")?;
-                    let limit = copies.trim().parse().map_err(|_| format!("{copies:?} isn't a number"))?;
-                    show(&ctx.send(Command::OperatorSet { folder, name, limit: Some(limit), model: None, permission_mode: None }).await?);
-                    Ok(())
-                }
-                "model" => {
-                    let model = pick_model(ctx, None)?;
-                    show(&ctx.send(Command::OperatorSet { folder, name, limit: None, model: Some(model), permission_mode: None }).await?);
-                    Ok(())
-                }
-                _ => {
-                    let mode = pick_mode(ctx, None, "Which permission mode should it start in?", None)?;
-                    show(&ctx.send(Command::OperatorSet { folder, name, limit: None, model: None, permission_mode: mode }).await?);
-                    Ok(())
-                }
-            }
+            let definition = ctx.ask.long_text(inputs.text, inputs.file, &format!("What does {name} do?"), "")?;
+            show(&ctx.send(Action::OperatorDefine { name, definition }, Subject::in_folder(folder)).await?);
+            Ok(())
         }
         OperatorAction::Remove => {
             let name = ctx.ask.pick(inputs.name, "Which operator?", operator_items(&detail), "--name", "no operators to remove")?;
             if !ctx.ask.confirm(inputs.yes, &format!("Remove {name} and its definition?"))? {
                 return Ok(());
             }
-            show(&ctx.send(Command::OperatorRemove { folder, name }).await?);
+            show(&ctx.send(Action::OperatorRemove { name }, Subject::in_folder(folder)).await?);
             Ok(())
         }
+    }
+}
+
+/// The one setting to change, asked for in a terminal.
+fn ask_setting(ctx: &Context, detail: &FolderDetail, name: String) -> Result<Action, String> {
+    let current = detail.operators.iter().find(|operator| operator.name == name);
+    let what = ctx.ask.pick(
+        None,
+        "What should change?",
+        vec![
+            item("copies", "Copies", format!("now {}", current.map_or(1, |operator| operator.copy_limit))),
+            item("model", "Model", format!("now {}", current.and_then(|operator| operator.model.clone()).unwrap_or_else(|| "default".into()))),
+            item("mode", "Permission mode", format!("now {}", current.and_then(|operator| operator.permission_mode.clone()).unwrap_or_else(|| "the folder's".into()))),
+        ],
+        "",
+        "",
+    )?;
+    match what {
+        "copies" => {
+            let copies = ctx.ask.text(None, "How many copies may run at once?", "2", "--limit")?;
+            let limit = copies.trim().parse().map_err(|_| format!("{copies:?} isn't a number"))?;
+            Ok(Action::OperatorSet { name, limit: Some(limit), model: None, permission_mode: None })
+        }
+        "model" => Ok(Action::OperatorSet { name, limit: None, model: Some(pick_model(ctx, None)?), permission_mode: None }),
+        _ => Ok(Action::OperatorSet { name, limit: None, model: None, permission_mode: pick_mode(ctx, None, "Which permission mode should it start in?", None)? }),
     }
 }
 

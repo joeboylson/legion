@@ -1,10 +1,10 @@
 //! `legion mcp`: Legion's tools inside Claude, as an MCP server on stdin
 //! and stdout. Every session legiond starts runs one; each tool call
-//! becomes a legiond command in that session's deployment.
+//! becomes an action in that session's deployment.
 
 use legion_proto::{
-    tools::{command_for_tool_call, tool_listing, tools_for_position},
-    Via, ENV_POSITION, ENV_DEPLOYMENT, NAME,
+    tools::{action_for_tool_call, tool_listing, tools_for_position},
+    Action, Subject, Via, ENV_POSITION, ENV_DEPLOYMENT, NAME,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -31,7 +31,7 @@ const FINISH_CALL_TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 pub enum Handling {
     Reply(Value),
     /// A tool call to send to legiond; the reply goes back under `id`.
-    CallTool { id: Value, command: legion_proto::Command },
+    CallTool { id: Value, action: Action, subject: Subject },
     /// Notifications need no answer.
     Nothing,
 }
@@ -67,8 +67,8 @@ pub fn handle_message(message: &Value, deployment: &str, position: &str) -> Hand
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or_default();
             let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            match command_for_tool_call(tool_name, &arguments, deployment, position) {
-                Ok(command) => Handling::CallTool { id, command },
+            match action_for_tool_call(tool_name, &arguments, deployment, position) {
+                Ok((action, subject)) => Handling::CallTool { id, action, subject },
                 Err(problem) => Handling::Reply(tool_result(&id, &problem, true)),
             }
         }
@@ -76,9 +76,9 @@ pub fn handle_message(message: &Value, deployment: &str, position: &str) -> Hand
     }
 }
 
-fn time_limit_for(command: &legion_proto::Command) -> Duration {
-    match command {
-        legion_proto::Command::MissionFinish { .. } => FINISH_CALL_TIME_LIMIT,
+fn time_limit_for(action: &Action) -> Duration {
+    match action {
+        Action::MissionFinish {} => FINISH_CALL_TIME_LIMIT,
         _ => TOOL_CALL_TIME_LIMIT,
     }
 }
@@ -108,10 +108,13 @@ async fn serve_over(input: impl AsyncBufRead + Unpin, mut output: impl AsyncWrit
         let response = match handling {
             Handling::Nothing => continue,
             Handling::Reply(response) => response,
-            Handling::CallTool { id, command } => match client.ask_within(command.clone(), time_limit_for(&command)).await {
-                Ok(reply) => tool_result(&id, &reply_text(&reply), false),
-                Err(problem) => tool_result(&id, &problem, true),
-            },
+            Handling::CallTool { id, action, subject } => {
+                let time_limit = time_limit_for(&action);
+                match client.ask_action_within(action, subject, time_limit).await {
+                    Ok(reply) => tool_result(&id, &reply_text(&reply), false),
+                    Err(problem) => tool_result(&id, &problem, true),
+                }
+            }
         };
         write_message(&mut output, &response).await?;
     }
@@ -145,8 +148,7 @@ mod tests {
 
     #[test]
     fn finishing_gets_longer_than_other_calls() {
-        let finish = legion_proto::Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() };
-        assert!(time_limit_for(&finish) > time_limit_for(&legion_proto::Command::Ping));
+        assert!(time_limit_for(&Action::MissionFinish {}) > time_limit_for(&Action::LegionPing {}));
     }
 
     fn reply(handling: Handling) -> Value {
@@ -181,7 +183,7 @@ mod tests {
     #[test]
     fn a_good_call_goes_to_legion() {
         let call = handle_message(&request("tools/call", json!({ "name": "missions", "arguments": {} })), "r", "builder");
-        assert!(matches!(call, Handling::CallTool { command: legion_proto::Command::MissionList { .. }, .. }));
+        assert!(matches!(call, Handling::CallTool { action: Action::MissionList {}, ref subject, .. } if subject.deployment.as_deref() == Some("r")));
     }
 
     #[test]

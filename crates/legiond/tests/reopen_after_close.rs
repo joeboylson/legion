@@ -3,7 +3,7 @@
 mod common;
 
 use common::{wait_for, ThrowawayLegion};
-use legion_proto::{Command, Reply};
+use legion_proto::{Action, Reply, Subject};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reopen_right_after_close_leaves_one_commander() {
@@ -14,8 +14,8 @@ async fn reopen_right_after_close_leaves_one_commander() {
     wait_for(|| std::fs::metadata(legion.out.join("commander.txt")).ok());
 
     for _ in 0..2 {
-        assert!(matches!(legion.send(Command::DeploymentClose { deployment: deployment.clone() }).await, Reply::Done));
-        let reply = legion.send(Command::DeploymentReopen { deployment: deployment.clone() }).await;
+        assert!(matches!(legion.send(Action::DeploymentClose {}, Subject::in_deployment(deployment.clone())).await, Reply::Done));
+        let reply = legion.send(Action::DeploymentReopen {}, Subject::in_deployment(deployment.clone())).await;
         assert!(matches!(reply, Reply::Deployment { .. }));
         let sessions = legion.sessions(&deployment).await;
         let commanders = sessions.iter().filter(|session| session.position == "commander").count();

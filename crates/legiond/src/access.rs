@@ -150,22 +150,25 @@ pub fn session_action_targets<'a>(role: Role, via: Option<&Via>, action: &Action
 
 #[cfg(test)]
 mod tests {
-    use legion_proto::{command_actions::action_from_command, role_of_position, Command, LogFilter, NewEntry};
+    use legion_proto::{role_of_position, LogFilter};
 
     use super::*;
 
-    /// The deployment a session sending `command` would act in.
-    fn targets(role: Role, command: &Command) -> Result<Option<String>, String> {
-        let (action, subject) = action_from_command(command.clone());
-        session_action_targets(role, Some(&Via::Mcp), &action, &subject).map(|target| target.map(str::to_string))
+    /// The deployment a session sending `action` about `subject` would act in.
+    fn targets(role: Role, (action, subject): &(Action, Subject)) -> Result<Option<String>, String> {
+        session_action_targets(role, Some(&Via::Mcp), action, subject).map(|target| target.map(str::to_string))
     }
 
-    fn post(kind: EntryKind) -> Command {
-        Command::Post { deployment: "r".into(), entry: NewEntry { kind, mission: None, to: None, text: String::new(), answers: None } }
+    fn in_r() -> Subject {
+        Subject::in_deployment("r")
     }
 
-    fn start() -> Command {
-        Command::SessionStart { deployment: "r".into(), operator: "builder".into(), mission: None, part: None }
+    fn post(kind: EntryKind) -> (Action, Subject) {
+        (Action::EntryPost { kind, to: None, text: String::new(), answers: None }, in_r())
+    }
+
+    fn start() -> (Action, Subject) {
+        (Action::SessionStart { operator: "builder".into(), prompt: None }, in_r())
     }
 
     #[test]
@@ -175,13 +178,13 @@ mod tests {
         assert_eq!(role_of_position("builder-2"), Role::Operator);
     }
 
-    fn message_to(to: &str) -> Command {
-        Command::Post { deployment: "r".into(), entry: NewEntry { kind: EntryKind::Message, mission: None, to: Some(to.into()), text: String::new(), answers: None } }
+    fn message_to(to: &str) -> (Action, Subject) {
+        (Action::EntryPost { kind: EntryKind::Message, to: Some(to.into()), text: String::new(), answers: None }, in_r())
     }
 
     #[test]
     fn the_strategist_reads_watches_and_messages_only_the_commander() {
-        let screen = Command::Screen { deployment: "r".into(), position: "builder".into() };
+        let screen = (Action::SessionScreen {}, in_r().at_position("builder"));
         assert_eq!(targets(Role::Strategist, &screen), Ok(Some("r".to_string())));
         assert_eq!(targets(Role::Strategist, &message_to("commander")), Ok(Some("r".to_string())));
         assert!(targets(Role::Strategist, &message_to("builder")).is_err());
@@ -189,16 +192,16 @@ mod tests {
 
     #[test]
     fn the_strategist_never_commands() {
-        let stop = Command::SessionStop { deployment: "r".into(), position: "builder".into() };
-        let finish = Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() };
-        for command in [start(), stop, finish, post(EntryKind::Note), post(EntryKind::Handoff)] {
-            assert!(targets(Role::Strategist, &command).unwrap_err().contains("only suggests"));
+        let stop = (Action::SessionStop {}, in_r().at_position("builder"));
+        let finish = (Action::MissionFinish {}, in_r().on_mission("BNCD7Q"));
+        for action in [start(), stop, finish, post(EntryKind::Note), post(EntryKind::Handoff)] {
+            assert!(targets(Role::Strategist, &action).unwrap_err().contains("only suggests"));
         }
     }
 
     #[test]
     fn only_the_commander_marks_a_mission_done() {
-        let mark_done = Command::MissionMarkDone { deployment: "r".into(), mission: "BNCD7Q".into(), why: "w".into() };
+        let mark_done = (Action::MissionDone { why: "w".into() }, in_r().on_mission("BNCD7Q"));
         assert_eq!(targets(Role::Commander, &mark_done), Ok(Some("r".to_string())));
         assert!(targets(Role::Operator, &mark_done).is_err());
         assert!(targets(Role::Strategist, &mark_done).unwrap_err().contains("only suggests"));
@@ -206,12 +209,12 @@ mod tests {
 
     #[test]
     fn ping_targets_no_deployment() {
-        assert_eq!(targets(Role::Operator, &Command::Ping), Ok(None));
+        assert_eq!(targets(Role::Operator, &(Action::LegionPing {}, Subject::default())), Ok(None));
     }
 
     #[test]
     fn operators_read_and_report_in_their_deployment() {
-        let read = Command::Log { deployment: "r".into(), filter: LogFilter::default() };
+        let read = (Action::LogRead { filter: LogFilter::default() }, in_r());
         assert_eq!(targets(Role::Operator, &read), Ok(Some("r".to_string())));
         for kind in OPERATOR_ENTRY_KINDS {
             assert_eq!(targets(Role::Operator, &post(*kind)), Ok(Some("r".to_string())), "{kind:?}");
@@ -248,8 +251,8 @@ mod tests {
 
     #[test]
     fn no_session_creates_missions_or_deployments() {
-        let mission = Command::MissionAdd { deployment: "r".into(), title: "t".into(), body: "b".into() };
-        let deployment = Command::DeploymentStart { folder: "f".into(), pipeline: "p".into(), name: None };
+        let mission = (Action::MissionAdd { title: "t".into(), body: "b".into() }, in_r());
+        let deployment = (Action::DeploymentStart { pipeline: "p".into(), name: None }, Subject::in_folder("f"));
         for role in [Role::Commander, Role::Operator] {
             assert!(targets(role, &mission).is_err());
             assert!(targets(role, &deployment).is_err());
@@ -258,7 +261,7 @@ mod tests {
 
     #[test]
     fn refusals_name_who_can() {
-        let close = Command::DeploymentClose { deployment: "r".into() };
+        let close = (Action::DeploymentClose {}, in_r());
         assert!(targets(Role::Operator, &close).unwrap_err().ends_with("that's for the admin"));
         let postmortem = targets(Role::Operator, &post(EntryKind::Postmortem)).unwrap_err();
         assert!(postmortem.ends_with("the commander or the admin"));
@@ -268,13 +271,13 @@ mod tests {
 
     #[test]
     fn no_session_types_into_another() {
-        let input = Command::Input { deployment: "r".into(), position: "builder".into(), text: "y".into() };
+        let input = (Action::SessionInput { text: "y".into() }, in_r().at_position("builder"));
         assert!(targets(Role::Commander, &input).is_err());
     }
 
     #[test]
     fn hooks_and_reports_are_not_a_sessions_to_send() {
-        let subject = Subject { deployment: Some("r".into()), ..Subject::default() };
+        let subject = in_r();
         for role in [Role::Commander, Role::Operator, Role::Strategist] {
             assert!(session_action_targets(role, Some(&Via::Mcp), &Action::HooksTrust {}, &subject).is_err());
             assert!(session_action_targets(role, Some(&Via::Mcp), &Action::HooksStatus {}, &subject).is_err());
@@ -294,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_harness_only_reports_and_writes_step_lines() {
-        let subject = Subject { deployment: Some("r".into()), ..Subject::default() };
+        let subject = in_r();
         let step = Action::EntryPost { kind: EntryKind::Activity, to: None, text: "ran tests".into(), answers: None };
         for role in [Role::Commander, Role::Operator, Role::Strategist] {
             assert_eq!(session_action_targets(role, Some(&Via::Addon), &report(), &subject), Ok(Some("r")));
@@ -307,6 +310,6 @@ mod tests {
 
     #[test]
     fn session_list_needs_a_deployment() {
-        assert!(targets(Role::Operator, &Command::SessionList { deployment: None }).is_err());
+        assert!(targets(Role::Operator, &(Action::SessionList {}, Subject::default())).is_err());
     }
 }

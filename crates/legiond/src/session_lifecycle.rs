@@ -73,7 +73,7 @@ fn is_stuck_starting(activity: legion_proto::Activity, reports_itself: bool, is_
 pub fn stuck_starting_text(position: &str) -> String {
     let grace = SESSION_START_GRACE.as_secs();
     format!(
-        "{position}'s session hasn't started after {grace} seconds. It's likely waiting on a question Legion can't see, such as whether to trust the folder. Look with `legion session watch --position {position}` and answer with `legion session key --position {position}`."
+        "{position}'s session hasn't started after {grace} seconds. It's likely waiting on a question Legion can't see, such as whether to trust the folder. Look with `legion session screen --position {position}` and answer with `legion session key --position {position}`."
     )
 }
 
@@ -339,6 +339,6 @@ mod tests {
     #[test]
     fn a_stuck_session_tells_the_human_how_to_look() {
         let text = stuck_starting_text("planner");
-        assert!(text.contains("legion session watch --position planner") && text.contains("legion session key --position planner"));
+        assert!(text.contains("legion session screen --position planner") && text.contains("legion session key --position planner"));
     }
 }

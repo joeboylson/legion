@@ -8,7 +8,7 @@ use common::{
     envelope_socket::{dial_web, first_envelope, free_port, next_result, send_text},
     ThrowawayLegion, PIPELINE,
 };
-use legion_proto::{ActionResult, Body, Command, EntryKind, EventBody, NewEntry, Outcome, Reply, COMMANDER, HUMAN};
+use legion_proto::{ActionResult, Body, EntryKind, EventBody, NewEntry, Outcome, Reply, COMMANDER, HUMAN};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::WebSocketStream;
@@ -55,7 +55,8 @@ async fn the_apps_envelopes_work_through_the_web_address() {
 
     let mut commander = legion.client_as(&deployment.id, COMMANDER);
     let question = NewEntry { kind: EntryKind::Question, mission: None, to: None, text: QUESTION.into(), answers: None };
-    let Ok(Reply::Entry { entry: asked }) = commander.ask(Command::Post { deployment: deployment.id.clone(), entry: question }).await else { panic!("no question") };
+    let (ask_question, about) = common::entry_post(&deployment.id, question);
+    let Ok(Reply::Entry { entry: asked }) = commander.ask_action(ask_question, about).await else { panic!("no question") };
     let answer = json!({ "kind": "answer", "to": null, "text": ANSWER, "answers": asked.id });
     let Reply::Entry { entry: answered } = ask(&mut web, "entry.post", answer, json!({ "deployment": deployment.id })).await else { panic!("no answer") };
     assert_eq!((answered.kind, answered.to.as_deref(), answered.from.as_str()), (EntryKind::Answer, Some(COMMANDER), HUMAN));

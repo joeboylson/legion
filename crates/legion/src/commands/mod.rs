@@ -2,14 +2,15 @@
 
 pub mod channel;
 pub mod deployment;
+pub mod entry;
+pub mod folder;
 pub mod log;
 pub mod mission;
 pub mod operator;
 pub mod pipeline;
 pub mod session;
-pub mod setup;
+pub mod settings;
 pub mod status;
-pub mod talk;
 
 use std::io::IsTerminal;
 

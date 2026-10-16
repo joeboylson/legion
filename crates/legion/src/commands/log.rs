@@ -1,6 +1,6 @@
 //! `log`: the deployment log, filtered, followed live, or written to a file.
 
-use legion_proto::{Command, Entry, EntryKind, Event, LogFilter, MissionId, Reply, ServerMessage};
+use legion_proto::{Action, Body, Entry, EntryKind, EventBody, LogFilter, MissionId, Reply, Subject};
 
 use crate::{
     commands::show,
@@ -49,12 +49,12 @@ pub async fn run(ctx: &mut Context, inputs: LogInputs) -> Result<(), String> {
     // works out which mission the given end names first.
     let filter = match filter.mission.clone() {
         Some(mission_key) => {
-            let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: mission_key }).await? else { return Err("unexpected reply".into()) };
+            let Reply::Mission { mission, .. } = ctx.send(Action::MissionRead {}, Subject::in_deployment(deployment.id.clone()).on_mission(mission_key)).await? else { return Err("unexpected reply".into()) };
             LogFilter { mission: Some(mission.id.into()), ..filter }
         }
         None => filter,
     };
-    let reply = ctx.send(Command::Log { deployment: deployment.id.clone(), filter: filter.clone() }).await?;
+    let reply = ctx.send(Action::LogRead { filter: filter.clone() }, Subject::in_deployment(deployment.id.clone())).await?;
     if let Some(path) = &inputs.export {
         let Reply::Entries { entries } = reply else { return Err("unexpected reply".into()) };
         std::fs::write(path, export_text(&entries, path)?).map_err(|error| format!("{path}: {error}"))?;
@@ -65,13 +65,13 @@ pub async fn run(ctx: &mut Context, inputs: LogInputs) -> Result<(), String> {
     if !inputs.watch || !ctx.ask.is_interactive() {
         return Ok(());
     }
-    ctx.send(Command::Watch).await?;
+    ctx.send(Action::EventsWatch {}, Subject::default()).await?;
     let live = Live::scrolling()?;
     live.add(&console::style("q to quit").dim().to_string())?;
     loop {
         tokio::select! {
-            message = ctx.client.next_message() => {
-                if let ServerMessage::Event { event: Event::Entry { entry } } = message? {
+            envelope = ctx.client.next_envelope() => {
+                if let Body::Event(EventBody::EntryAdded { entry }) = envelope?.body {
                     if passes_filter(&entry, &deployment.id, &filter) {
                         live.add(&entries_text(std::slice::from_ref(&entry)))?;
                     }

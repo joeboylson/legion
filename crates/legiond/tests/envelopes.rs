@@ -11,7 +11,7 @@ use common::{
     envelope_socket::{dial, dial_web, first_envelope, free_port, from_admin, next_envelope, next_result, send, send_text, watch},
     ThrowawayLegion, OPERATOR,
 };
-use legion_proto::{Action, ActionResult, Actor, ActorKind, Body, Caller, Command, Entry, EntryKind, Envelope, EventBody, NewEntry, Outcome, Reply, Subject, Via};
+use legion_proto::{Action, ActionResult, Actor, ActorKind, Body, Caller, Entry, EntryKind, Envelope, EventBody, NewEntry, Outcome, Reply, Subject, Via};
 use serde_json::json;
 
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
@@ -107,7 +107,7 @@ async fn a_watcher_gets_each_new_entry_as_an_entry_added_envelope() {
     assert!(matches!(watching.outcome, Outcome::Ok(Reply::Done)), "{watching:?}");
 
     let note = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: "watched".into(), answers: None };
-    legion.send(Command::Post { deployment: deployment.clone(), entry: note }).await;
+    legion.post(&deployment, note).await;
     let added = tokio::time::timeout(WAIT_LIMIT, async {
         loop {
             let envelope = next_envelope(&mut watcher).await;
@@ -137,7 +137,7 @@ async fn a_session_isnt_let_watch() {
     assert!(error_of(&refused).contains("watch everything"), "{refused:?}");
 
     let note = NewEntry { kind: EntryKind::Note, mission: None, to: None, text: "not for the session".into(), answers: None };
-    legion.send(Command::Post { deployment, entry: note }).await;
+    legion.post(&deployment, note).await;
     let anything_more = tokio::time::timeout(QUIET_WAIT, next_envelope(&mut session)).await;
     assert!(anything_more.is_err(), "a refused watcher got {anything_more:?}");
 }

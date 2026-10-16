@@ -6,7 +6,7 @@ mod common;
 use std::sync::{atomic::AtomicUsize, Arc, Mutex};
 
 use common::{argument_after, opencode_like_template, serve_opencode_listing_late, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Command, EntryKind, NewEntry};
+use legion_proto::{EntryKind, NewEntry};
 
 async fn start_session(name: &str) -> (ThrowawayLegion, String, u16, String) {
     let mut legion = ThrowawayLegion::start(name).await;
@@ -29,7 +29,7 @@ async fn start_session(name: &str) -> (ThrowawayLegion, String, u16, String) {
 async fn say(legion: &mut ThrowawayLegion, deployment: &str, text: &str) {
     let mission = legion.first_mission(deployment).await;
     let entry = NewEntry { kind: EntryKind::Message, mission: Some(mission.into()), to: Some(OPERATOR.into()), text: text.into(), answers: None };
-    legion.send(Command::Post { deployment: deployment.into(), entry }).await;
+    legion.post(deployment, entry).await;
 }
 
 fn reached(prompts: &Mutex<Vec<String>>, session: &str, text: &str) -> Option<()> {

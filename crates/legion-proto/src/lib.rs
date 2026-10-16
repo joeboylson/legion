@@ -1,13 +1,11 @@
 //! The messages legiond and its clients send each other over its WebSocket.
 //!
-//! A client sends a [`Request`]: an ID it picks and a [`Command`]. legiond
-//! answers with a [`ServerMessage::Reply`] carrying the same ID. A client
-//! that sent [`Command::Watch`] also gets [`ServerMessage::Event`]s as things
-//! happen, without asking.
+//! Every message is an [`Envelope`]: a client sends an action, legiond
+//! answers with its result, and a client that sent `events.watch` also gets
+//! events as things happen, without asking.
 
 use serde::{Deserialize, Serialize};
 
-pub mod command_actions;
 pub mod envelope;
 pub mod tools;
 
@@ -124,20 +122,6 @@ pub fn role_of_position(position: &str) -> Role {
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Request {
-    pub id: String,
-    /// The deployment and position the caller speaks for, when it's a session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<Caller>,
-    /// Names one call across connections, so legiond runs it once even when
-    /// the caller asks again on a fresh connection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    pub command: Command,
-}
-
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Caller {
     pub deployment: String,
@@ -147,119 +131,6 @@ pub struct Caller {
 /// Where other Legions subscribe to a channel a machine hosts, unless
 /// another port is given.
 pub const DEFAULT_CHANNEL_PORT: u16 = 4620;
-
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Command {
-    Ping,
-    /// Adds a folder, setting up `.legion/` in it if it has none.
-    FolderAdd { path: String },
-    FolderList,
-    /// Forgets a folder with no open deployments. Its setup, missions and
-    /// log stay on disk, so adding it again brings them back.
-    FolderRemove { folder: String },
-    /// Adds an operator to the folder: what it does, and how many copies may
-    /// run at once when that isn't the default.
-    OperatorAdd { folder: String, name: String, definition: String, limit: Option<u32> },
-    /// Takes an operator out of the folder; refused while a pipeline names it.
-    OperatorRemove { folder: String, name: String },
-    /// Changes the folder's check command (empty takes it away) and the
-    /// permission mode its sessions start in.
-    SettingsSet { folder: String, check: Option<String>, permission_mode: Option<String> },
-    /// Changes an operator's copies, model ("default" takes it away) and
-    /// permission mode.
-    OperatorSet { folder: String, name: String, limit: Option<u32>, model: Option<String>, permission_mode: Option<String> },
-    /// Replaces what an operator does: its definition.md.
-    OperatorDefine { folder: String, name: String, definition: String },
-    /// Replaces a pipeline's file, once it reads as a pipeline the folder can run.
-    PipelineWrite { folder: String, name: String, text: String },
-    /// Takes a pipeline file out; refused while an open deployment runs it.
-    PipelineRemove { folder: String, name: String },
-    /// Adds a pipeline. In order, each operator passes to the next; otherwise
-    /// it has no set order: the commander picks who goes next.
-    PipelineAdd { folder: String, name: String, operators: Vec<String>, in_order: bool },
-    /// Everything about one folder: its settings, pipelines, operators and deployments.
-    FolderRead { folder: String },
-    DeploymentStart { folder: String, pipeline: String, name: Option<String> },
-    DeploymentList { folder: Option<String> },
-    /// Ends every session in the deployment; it isn't brought back after a restart.
-    DeploymentClose { deployment: String },
-    /// Gives the deployment a new name, unique in its folder.
-    DeploymentRename { deployment: String, name: String },
-    /// Opens a closed deployment again: its commander starts, and its
-    /// missions and log pick up where they were.
-    DeploymentReopen { deployment: String },
-    /// Deletes a closed deployment: its log, missions and checkouts. Its
-    /// branches stay in git.
-    DeploymentDelete { deployment: String },
-    /// Moves an open deployment to another pipeline (`none` for no
-    /// pipeline). Its commander is told the new team; work under way goes on.
-    DeploymentRepipe { deployment: String, pipeline: String },
-    MissionAdd { deployment: String, title: String, body: String },
-    MissionList { deployment: String },
-    MissionRead { deployment: String, mission: String },
-    /// Moves the base branch up to a done mission's branch, replaying it
-    /// and running the folder's check first if the base has moved on.
-    MissionFinish { deployment: String, mission: String },
-    /// Marks a mission done on someone else's behalf, logging who and why,
-    /// then finishes it as `MissionFinish` does.
-    MissionMarkDone { deployment: String, mission: String, why: String },
-    /// Starts an operator, or the commander, in the deployment.
-    /// `part`: one part of a split mission, worked in its own checkout.
-    SessionStart { deployment: String, operator: String, mission: Option<String>, part: Option<u32> },
-    SessionStop { deployment: String, position: String },
-    SessionList { deployment: Option<String> },
-    Screen { deployment: String, position: String },
-    Key { deployment: String, position: String, key: String },
-    /// Types straight into a session's terminal, as the app's live terminal does.
-    Input { deployment: String, position: String, text: String },
-    /// Adds an entry to the deployment log. Messages, handoffs and answers addressed
-    /// to a position are handed to its session.
-    Post { deployment: String, entry: NewEntry },
-    Log { deployment: String, filter: LogFilter },
-    /// Copies a tool into the folder's shared tools, where every mission sees
-    /// it at once, and tells everyone running in the deployment about it.
-    ToolShare { deployment: String, file: String, summary: String },
-    /// Splits a mission's current step into parts that can be worked at the
-    /// same time, each in its own checkout branched from the mission's.
-    MissionSplit { deployment: String, mission: String, parts: Vec<String> },
-    /// A part is done: Legion merges it into the mission's branch.
-    PartFinish { deployment: String, mission: String, part: u32, note: String },
-    /// A one-line heads-up for everyone: kept in the folder's callouts and
-    /// told to everyone running.
-    Callout { deployment: String, text: String },
-    /// The folder's callouts, oldest first.
-    CalloutList { deployment: String },
-    /// The folder's shared tools, or one tool's text when `tool` names it.
-    ToolboxRead { deployment: String, tool: Option<String> },
-    /// Hosts a channel on this machine: other Legions subscribe to it at
-    /// this machine's address and `port`, giving the same `key`. With no key,
-    /// one is made up. Replaces a channel already hosted.
-    ChannelOpen { port: u16, key: Option<String> },
-    /// Stops hosting the channel; subscriptions stay.
-    ChannelClose,
-    /// Subscribes to another Legion's channel at `address` (host:port).
-    ChannelSubscribe { address: String, key: String },
-    ChannelUnsubscribe { address: String },
-    /// The channel this machine hosts, and the ones it subscribes to.
-    ChannelStatus,
-    /// The deployments reachable over channels, each with what it can do.
-    ChannelDeployments { deployment: String },
-    /// What this deployment's team is and can do, for the others on the channels.
-    ChannelDescribe { deployment: String, text: String },
-    /// A message to another deployment's commander, by the key the
-    /// deployment list gives it.
-    ChannelSend { deployment: String, to: String, text: String },
-    /// What the channels carried and saw on this machine, newest last; the
-    /// latest `limit` entries.
-    ChannelLog { limit: u32 },
-    /// Sets whichever of a deployment's channel switches are given, and
-    /// replies with the channels, every deployment's switches included.
-    ChannelSwitch { deployment: String, send: Option<ChannelSwitch>, receive: Option<ChannelSwitch> },
-    /// Sends events from now on, for as long as the connection stays open.
-    Watch,
-}
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -299,14 +170,6 @@ pub struct LogFilter {
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ServerMessage {
-    Reply { id: String, #[serde(flatten)] outcome: Outcome },
-    Event { event: Event },
-}
-
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Ok(Reply),
@@ -339,20 +202,6 @@ pub enum Reply {
     Text { text: String },
     Channels { channels: Channels },
     ChannelLog { entries: Vec<ChannelLogEntry> },
-}
-
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Event {
-    Entry { entry: Entry },
-    Session { session: SessionInfo },
-    /// The channels changed: one opened or closed, or an end came or went.
-    Channels { channels: Channels },
-    ChannelLogged { entry: ChannelLogEntry },
-    /// A folder's `.legion/` setup was edited outside Legion: its operators,
-    /// pipelines or settings may be different.
-    SetupChanged { folder: String },
 }
 
 /// One thing the channels carried or saw on this machine.
@@ -762,30 +611,6 @@ mod tests {
 
     fn round_trip<T: Serialize + for<'de> Deserialize<'de>>(value: &T) -> T {
         serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn replies_carry_their_request_id_and_outcome() {
-        let reply = ServerMessage::Reply { id: "7".into(), outcome: Outcome::Ok(Reply::Done) };
-        let json = serde_json::to_value(&reply).unwrap();
-        assert_eq!(json["type"], "reply");
-        assert_eq!(json["id"], "7");
-        assert!(matches!(round_trip(&reply), ServerMessage::Reply { outcome: Outcome::Ok(Reply::Done), .. }));
-    }
-
-    #[test]
-    fn errors_come_back_as_text() {
-        let reply = ServerMessage::Reply { id: "1".into(), outcome: Outcome::Error("no deployment".into()) };
-        assert!(matches!(round_trip(&reply), ServerMessage::Reply { outcome: Outcome::Error(text), .. } if text == "no deployment"));
-    }
-
-    #[test]
-    fn commands_are_tagged_by_type() {
-        let request = Request { id: "1".into(), from: None, key: None, command: Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() } };
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["command"]["type"], "mission_finish");
-        assert!(json.get("from").is_none());
-        assert!(matches!(round_trip(&request).command, Command::MissionFinish { mission, .. } if mission == "BNCD7Q"));
     }
 
     #[test]

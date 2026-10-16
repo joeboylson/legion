@@ -164,7 +164,7 @@ last step of an action, so a written envelope is one that happened.
 
 ### 3. No loops
 
-An action a hook causes (a hook that runs `legion send`) carries the hook's
+An action a hook causes (a hook that runs `legion entry post`) carries the hook's
 envelope as its `cause`, and `via: "hook:<name>"`. Legion refuses an action
 whose `cause` chain already passes through the same hook on the same
 subject, and any chain deeper than 8. The refusal goes in the log, naming

@@ -7,7 +7,7 @@ You drive it from the `legion` command or the Legion app.
 ```sh
 legion service install --claude ~/.local/bin/claude   # runs legiond now and at every login
 cd ~/code/myapp
-legion setup init                                   # sets up .legion/ here
+legion folder add                                   # sets up .legion/ here
 legion deployment start --pipeline feature --name first   # starts a commander
 legion mission add --title "Add a login page" --text "…"
 ```

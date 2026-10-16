@@ -11,14 +11,14 @@ use std::sync::{
 use std::time::Duration;
 
 use common::{argument_after, opencode_like_template, serve_opencode_mid_turn, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Activity, Command, EntryKind, NewEntry, Reply};
+use legion_proto::{Action, Activity, EntryKind, NewEntry, Reply, Subject};
 
 fn count_of(requests: &Mutex<Vec<String>>, start: &str) -> usize {
     requests.lock().unwrap().iter().filter(|request| request.starts_with(start)).count()
 }
 
 async fn log_texts(legion: &mut ThrowawayLegion, deployment: &str) -> Vec<String> {
-    let Reply::Entries { entries } = legion.send(Command::Log { deployment: deployment.into(), filter: Default::default() }).await else { panic!("no log") };
+    let Reply::Entries { entries } = legion.send(Action::LogRead { filter: Default::default() }, Subject::in_deployment(deployment)).await else { panic!("no log") };
     entries.into_iter().filter(|entry| entry.kind == EntryKind::Activity).map(|entry| entry.text).collect()
 }
 
@@ -88,7 +88,7 @@ async fn a_turn_that_fills_the_conversation_is_asked_to_wrap_up_then_stopped_and
     // A message sent during the turn waits behind it.
     let mission = legion.first_mission(&deployment).await;
     let message = NewEntry { kind: EntryKind::Message, mission: Some(mission.tail().into()), to: Some(OPERATOR.into()), text: "please also rename the helper".into(), answers: None };
-    legion.send(Command::Post { deployment: deployment.clone(), entry: message }).await;
+    legion.post(&deployment, message).await;
     wait_for(|| requests.lock().unwrap().iter().find(|request| request.contains("rename the helper")).map(|_| ()));
     // Past clearAt (60%), not yet clearAt + 10.
     tokens.store(65_000, Ordering::SeqCst);

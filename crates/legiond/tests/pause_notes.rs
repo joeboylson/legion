@@ -11,7 +11,7 @@ use std::{
 };
 
 use common::{argument_after, opencode_like_template, serve_opencode, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Command, EntryKind, MissionId, NewEntry, Reply};
+use legion_proto::{Action, EntryKind, MissionId, NewEntry, Reply, Subject};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -47,10 +47,10 @@ impl Pair {
             fs::write(legion.setup_file("harnesses/fake.json"), opencode_like_template()).unwrap();
         }
         let folder = legion.folder();
-        legion.send(Command::OperatorSet { folder, name: OPERATOR.into(), limit: Some(2), model: model.map(String::from), permission_mode: None }).await;
+        legion.send(Action::OperatorSet { name: OPERATOR.into(), limit: Some(2), model: model.map(String::from), permission_mode: None }, Subject::in_folder(folder)).await;
         let deployment = legion.start_deployment_with_a_mission().await;
-        legion.send(Command::MissionAdd { deployment: deployment.clone(), title: "second".into(), body: "Say echo.".into() }).await;
-        let Reply::Missions { missions } = legion.send(Command::MissionList { deployment: deployment.clone() }).await else { panic!("no missions") };
+        legion.send(Action::MissionAdd { title: "second".into(), body: "Say echo.".into() }, Subject::in_deployment(deployment.clone())).await;
+        let Reply::Missions { missions } = legion.send(Action::MissionList {}, Subject::in_deployment(deployment.clone())).await else { panic!("no missions") };
         let missions = missions.into_iter().map(|mission| mission.id).collect();
         Pair { legion, deployment, missions }
     }
@@ -62,17 +62,17 @@ impl Pair {
 
     /// Starts a copy on the mission and says which position it got.
     async fn start_on(&mut self, ordinal: usize) -> String {
-        let command = Command::SessionStart { deployment: self.deployment.clone(), operator: OPERATOR.into(), mission: Some(self.mission(ordinal)), part: None };
-        let Reply::Session { session } = self.legion.send(command).await else { panic!("no session") };
+        let on_mission = Subject::in_deployment(self.deployment.clone()).on_mission(self.mission(ordinal));
+        let Reply::Session { session } = self.legion.send(Action::SessionStart { operator: OPERATOR.into(), prompt: None }, on_mission).await else { panic!("no session") };
         session.position
     }
 
     async fn post(&mut self, entry: NewEntry) {
-        self.legion.send(Command::Post { deployment: self.deployment.clone(), entry }).await;
+        self.legion.post(&self.deployment, entry).await;
     }
 
     async fn stop(&mut self, position: &str) {
-        self.legion.send(Command::SessionStop { deployment: self.deployment.clone(), position: position.into() }).await;
+        self.legion.send(Action::SessionStop {}, Subject::in_deployment(self.deployment.clone()).at_position(position)).await;
         loop {
             let sessions = self.legion.sessions(&self.deployment).await;
             if !sessions.iter().any(|session| session.position == position && session.activity != legion_proto::Activity::Ended) {

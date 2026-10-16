@@ -11,7 +11,7 @@ use common::{
     envelope_socket::{first_envelope, next_envelope, watch},
     ThrowawayLegion,
 };
-use legion_proto::{Action, ActorKind, Body, Command, EntryKind, Envelope, EventBody, NewEntry, Via, COMMANDER};
+use legion_proto::{Action, ActorKind, Body, EntryKind, Envelope, EventBody, NewEntry, Via, COMMANDER};
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -82,7 +82,7 @@ async fn a_report_is_the_sessions_action_and_a_delivery_names_its_entry() {
     assert!(repeated.is_err(), "the same report again is no action");
 
     let message = NewEntry { kind: EntryKind::Message, mission: None, to: Some(COMMANDER.into()), text: MESSAGE.into(), answers: None };
-    legion.send(Command::Post { deployment, entry: message }).await;
+    legion.post(&deployment, message).await;
     let added = first_envelope(&mut watcher, is_added_message).await;
     let inbox = legion.take_addon_inbox(&commander).await;
     assert!(inbox.contains(MESSAGE), "{inbox}");

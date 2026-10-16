@@ -11,7 +11,7 @@ use std::sync::{
 use std::time::Duration;
 
 use common::{argument_after, opencode_like_template, serve_opencode_listing_late, serve_opencode_with_context, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Activity, Command, EntryKind, NewEntry};
+use legion_proto::{Activity, EntryKind, NewEntry};
 
 fn note_asked(prompts: &Mutex<Vec<String>>) -> bool {
     prompts.lock().unwrap().iter().any(|request| request.contains("Handoff:") && request.contains("90% full"))
@@ -54,6 +54,6 @@ async fn a_full_opencode_conversation_writes_a_note_and_starts_again() {
     let fresh_port: u16 = argument_after(&fresh, "--port").parse().unwrap();
     serve_opencode_listing_late(fresh_port, argument_after(&fresh, "--session"), Arc::new(AtomicUsize::new(3)), Arc::new(Mutex::new("ses_1".into())), fresh_prompts.clone());
     let entry = NewEntry { kind: EntryKind::Message, mission: Some(mission.into()), to: Some(OPERATOR.into()), text: "after the handover".into(), answers: None };
-    legion.send(Command::Post { deployment, entry }).await;
+    legion.post(&deployment, entry).await;
     wait_for(|| fresh_prompts.lock().unwrap().iter().any(|request| request.contains("after the handover")).then_some(()));
 }

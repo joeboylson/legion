@@ -14,7 +14,7 @@ use common::{
     envelope_socket::{first_envelope, watch},
     opencode_like_template, serve_opencode, wait_for, ThrowawayLegion, OPERATOR,
 };
-use legion_proto::{Body, Command, EntryKind, EventBody, NewEntry};
+use legion_proto::{Body, EntryKind, EventBody, NewEntry};
 
 const MESSAGE: &str = "needs work: add a test";
 
@@ -46,7 +46,7 @@ async fn a_message_reaches_the_sessions_server_and_is_retried_until_taken() {
     serve_opencode(port, argument_after(&launch, "--session"), is_failing.clone(), prompts.clone());
     let mut watcher = watch(&legion.socket).await;
     let entry = NewEntry { kind: EntryKind::Message, mission: Some(mission.into()), to: Some(OPERATOR.into()), text: MESSAGE.into(), answers: None };
-    legion.send(Command::Post { deployment: deployment.clone(), entry }).await;
+    legion.post(&deployment, entry).await;
     let added = first_envelope(&mut watcher, |envelope| matches!(&envelope.body, Body::Event(EventBody::EntryAdded { entry }) if entry.text == MESSAGE)).await;
 
     wait_for(|| (times_seen(&prompts) >= 1).then_some(()));

@@ -1,16 +1,30 @@
-//! `answer` and `send`: the admin talking to the team.
+//! `entry post`: the admin talking to the team, by sending someone a
+//! message or answering a question waiting on them.
 
-use legion_proto::{Command, Deployment, Entry, EntryKind, LogFilter, NewEntry, Reply, SessionInfo};
+use legion_proto::{Action, Deployment, Entry, EntryKind, LogFilter, Reply, Subject};
 
 use crate::{
+    arguments::EntryAction,
     ask::item,
-    commands::show,
+    commands::{
+        session::{running, session_items},
+        show,
+    },
     context::{open_deployments, Context},
 };
 
-pub struct TalkInputs {
+pub struct EntryInputs {
+    pub to: Option<String>,
+    pub question: Option<i64>,
     pub text: Option<String>,
     pub file: Option<String>,
+}
+
+/// What the admin posts: a message to someone, or an answer to a question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Posting {
+    Message,
+    Answer,
 }
 
 fn first_line(text: &str) -> String {
@@ -19,7 +33,7 @@ fn first_line(text: &str) -> String {
 
 async fn open_questions(ctx: &mut Context, deployment: &str) -> Result<Vec<Entry>, String> {
     let filter = LogFilter { open_questions: true, ..Default::default() };
-    match ctx.send(Command::Log { deployment: deployment.to_string(), filter }).await? {
+    match ctx.send(Action::LogRead { filter }, Subject::in_deployment(deployment)).await? {
         Reply::Entries { entries } => Ok(entries),
         other => Err(format!("unexpected reply: {other:?}")),
     }
@@ -34,7 +48,7 @@ async fn deployment_with_questions(ctx: &mut Context) -> Result<Deployment, Stri
     }
     let candidates: Vec<Deployment> = match ctx.folder_key() {
         Ok(_) => open_deployments(&ctx.folder().await?),
-        Err(_) => match ctx.send(Command::DeploymentList { folder: None }).await? {
+        Err(_) => match ctx.send(Action::DeploymentList {}, Subject::default()).await? {
             Reply::Deployments { deployments } => deployments.into_iter().filter(|deployment| deployment.closed_ms.is_none()).collect(),
             other => return Err(format!("unexpected reply: {other:?}")),
         },
@@ -62,43 +76,42 @@ fn questions_label(count: usize) -> String {
     }
 }
 
-pub async fn answer(ctx: &mut Context, question: Option<i64>, inputs: TalkInputs) -> Result<(), String> {
+async fn answer(ctx: &mut Context, inputs: EntryInputs) -> Result<(), String> {
     let deployment = deployment_with_questions(ctx).await?;
     let entries = open_questions(ctx, &deployment.id).await?;
     let items = entries.iter().map(|entry| item(entry.id, format!("#{} {}", entry.id, first_line(&entry.text)), format!("from {}", entry.from))).collect();
-    let number = ctx.ask.pick(question, "Which question?", items, "--question", "no questions are waiting on you")?;
+    let number = ctx.ask.pick(inputs.question, "Which question?", items, "--question", "no questions are waiting on you")?;
     if let Some(asked) = entries.iter().find(|entry| entry.id == number) {
         ctx.ask.note(format!("{} asks:\n{}", asked.from, asked.text.trim()));
     }
     let text = ctx.ask.long_text(inputs.text, inputs.file, "Your answer", "yes")?;
-    let entry = NewEntry { kind: EntryKind::Answer, mission: None, to: None, text, answers: Some(number) };
-    show(&ctx.send(Command::Post { deployment: deployment.id, entry }).await?);
+    let posted = ctx.send(Action::EntryPost { kind: EntryKind::Answer, to: None, text, answers: Some(number) }, Subject::in_deployment(deployment.id)).await?;
+    show(&posted);
     Ok(())
 }
 
-pub async fn running(ctx: &mut Context, deployment: &str) -> Result<Vec<SessionInfo>, String> {
-    match ctx.send(Command::SessionList { deployment: Some(deployment.to_string()) }).await? {
-        Reply::Sessions { sessions } => Ok(sessions),
-        other => Err(format!("unexpected reply: {other:?}")),
-    }
-}
-
-pub fn session_items(sessions: &[SessionInfo]) -> Vec<crate::ask::Item<String>> {
-    sessions
-        .iter()
-        .map(|session| {
-            let mission = session.mission.as_ref().map(|mission| format!(" on #{}", mission.tail())).unwrap_or_default();
-            item(session.position.clone(), &session.position, format!("{}{mission}", session.activity.label()))
-        })
-        .collect()
-}
-
-pub async fn send(ctx: &mut Context, to: Option<String>, inputs: TalkInputs) -> Result<(), String> {
+async fn send(ctx: &mut Context, inputs: EntryInputs) -> Result<(), String> {
     let deployment = ctx.deployment().await?;
     let sessions = running(ctx, &deployment.id).await?;
-    let to = ctx.ask.pick(to, "Who to?", session_items(&sessions), "--to", "nobody is running in this deployment")?;
+    let to = ctx.ask.pick(inputs.to, "Who to?", session_items(&sessions), "--to", "nobody is running in this deployment")?;
     let text = ctx.ask.long_text(inputs.text, inputs.file, &format!("Message for {to}"), "Please check the failing test first.")?;
-    let entry = NewEntry { kind: EntryKind::Message, mission: None, to: Some(to), text, answers: None };
-    show(&ctx.send(Command::Post { deployment: deployment.id, entry }).await?);
+    let posted = ctx.send(Action::EntryPost { kind: EntryKind::Message, to: Some(to), text, answers: None }, Subject::in_deployment(deployment.id)).await?;
+    show(&posted);
     Ok(())
+}
+
+pub async fn run(ctx: &mut Context, action: Option<EntryAction>, inputs: EntryInputs) -> Result<(), String> {
+    let EntryAction::Post = ctx.ask.action(action, "legion entry")?;
+    let posting = match (inputs.to.is_some(), inputs.question.is_some()) {
+        (true, _) => Posting::Message,
+        (_, true) => Posting::Answer,
+        (false, false) => {
+            let postings = vec![item(Posting::Message, "Send someone a message", "--to"), item(Posting::Answer, "Answer a question waiting on you", "--question")];
+            ctx.ask.pick(None, "What to post?", postings, "--to or --question", "")?
+        }
+    };
+    match posting {
+        Posting::Message => send(ctx, inputs).await,
+        Posting::Answer => answer(ctx, inputs).await,
+    }
 }

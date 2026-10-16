@@ -1,6 +1,6 @@
 //! `pipeline`: add, edit, remove or list the folder's pipelines.
 
-use legion_proto::{Command, FolderDetail, NAME, NO_PIPELINE};
+use legion_proto::{Action, FolderDetail, Subject, NAME, NO_PIPELINE};
 
 use crate::{
     arguments::{Choice, PipelineAction, Route},
@@ -14,6 +14,8 @@ pub struct PipelineInputs {
     pub name: Option<String>,
     pub operators: Option<Vec<String>>,
     pub route: Option<Route>,
+    /// A pipeline's new text, from a file.
+    pub file: Option<String>,
     pub yes: bool,
 }
 
@@ -48,20 +50,25 @@ pub async fn run(ctx: &mut Context, action: Option<PipelineAction>, inputs: Pipe
                 Route::Commander => ctx.ask.pick_many(inputs.operators, "Who's on it?", operator_items(&detail), "--operators")?,
                 Route::InOrder => ctx.ask.pick_in_order(inputs.operators, operator_items(&detail), "--operators")?,
             };
-            show(&ctx.send(Command::PipelineAdd { folder, name, operators, in_order: route == Route::InOrder }).await?);
+            show(&ctx.send(Action::PipelineAdd { name, operators, in_order: route == Route::InOrder }, Subject::in_folder(folder)).await?);
             Ok(())
         }
         PipelineAction::Edit => {
             let empty = format!("no pipeline files yet: add one with `{NAME} pipeline add`");
             let name = ctx.ask.pick(inputs.name, "Which pipeline?", file_pipeline_items(&detail), "--name", &empty)?;
-            open_in_editor(&std::path::Path::new(&folder).join(format!(".{NAME}/pipelines/{name}.yaml")))
+            let Some(file) = inputs.file else {
+                return open_in_editor(&std::path::Path::new(&folder).join(format!(".{NAME}/pipelines/{name}.yaml")));
+            };
+            let text = std::fs::read_to_string(&file).map_err(|error| format!("{file}: {error}"))?;
+            show(&ctx.send(Action::PipelineEdit { name, text }, Subject::in_folder(folder)).await?);
+            Ok(())
         }
         PipelineAction::Remove => {
             let name = ctx.ask.pick(inputs.name, "Which pipeline?", file_pipeline_items(&detail), "--name", "no pipeline files to remove")?;
             if !ctx.ask.confirm(inputs.yes, &format!("Remove the {name} pipeline?"))? {
                 return Ok(());
             }
-            show(&ctx.send(Command::PipelineRemove { folder, name }).await?);
+            show(&ctx.send(Action::PipelineRemove { name }, Subject::in_folder(folder)).await?);
             Ok(())
         }
     }

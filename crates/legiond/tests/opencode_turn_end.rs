@@ -6,7 +6,9 @@ mod common;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
 use common::{argument_after, opencode_like_template, serve_opencode, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Command, EntryKind, MissionId, NewEntry};
+use legion_proto::{Action, EntryKind, MissionId, NewEntry, Subject};
+
+use common::entry_post;
 
 fn interrupts(requests: &Mutex<Vec<String>>) -> usize {
     requests.lock().unwrap().iter().filter(|request| request.starts_with("POST /api/session/ses_1/interrupt ")).count()
@@ -36,15 +38,18 @@ async fn a_handoff_ends_the_turn_and_a_send_to_nobody_fails() {
     let mission = legion.first_mission(&deployment).await;
     let mut session = legion.client_as(&deployment, OPERATOR);
 
-    session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Note, None, "working") }).await.unwrap();
+    let (note, about) = entry_post(&deployment, post(&mission, EntryKind::Note, None, "working"));
+    session.ask_action(note, about).await.unwrap();
     assert_eq!(interrupts(&requests), 0, "a note doesn't end the turn");
-    session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Handoff, None, "→ done: built") }).await.unwrap();
+    let (handoff, about) = entry_post(&deployment, post(&mission, EntryKind::Handoff, None, "→ done: built"));
+    session.ask_action(handoff, about).await.unwrap();
     wait_for(|| (interrupts(&requests) == 1).then_some(()));
     wait_for(|| requests.lock().unwrap().iter().find(|request| request.starts_with("PATCH /api/session/ses_1/inbox/msg_parked ")).cloned());
 
-    let refused = session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Message, Some("ghost"), "hello?") }).await.unwrap_err();
+    let (message, about) = entry_post(&deployment, post(&mission, EntryKind::Message, Some("ghost"), "hello?"));
+    let refused = session.ask_action(message, about).await.unwrap_err();
     assert_eq!(refused, "ghost isn't running: hand off to it instead, or ask the commander to start it");
-    let log = legion.send(Command::Log { deployment: deployment.clone(), filter: Default::default() }).await;
+    let log = legion.send(Action::LogRead { filter: Default::default() }, Subject::in_deployment(deployment.clone())).await;
     let legion_proto::Reply::Entries { entries } = log else { panic!("no log") };
     assert!(entries.iter().any(|entry| entry.kind == EntryKind::Note && entry.text.contains("message to ghost wasn't sent")), "{entries:?}");
     let refusal_note = entries.iter().find(|entry| entry.text.contains("message to ghost wasn't sent")).unwrap();

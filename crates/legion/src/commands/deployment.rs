@@ -1,6 +1,6 @@
-//! `deployment`: start, list, edit, close, reopen or delete deployments.
+//! `deployment`: start, list, rename, repipe, close, reopen or delete deployments.
 
-use legion_proto::{pipeline_label, Command, Deployment, FolderDetail, Reply, NAME, NO_PIPELINE};
+use legion_proto::{pipeline_label, Action, Deployment, FolderDetail, Reply, Subject, NAME, NO_PIPELINE};
 
 use crate::{
     arguments::DeploymentAction,
@@ -76,7 +76,7 @@ pub async fn start(ctx: &mut Context, inputs: DeploymentInputs) -> Result<Deploy
         let name = ctx.ask.text_or_default(inputs.name, "Name the deployment", DEFAULT_TEAM_NAME)?;
         if team.len() < everyone.len() {
             let team_name = ctx.ask.text_or_default(None, "Name this team, to use it again", &free_pipeline_name(&detail, DEFAULT_TEAM_NAME))?;
-            ctx.send(Command::PipelineAdd { folder: folder.clone(), name: team_name.clone(), operators: team, in_order: false }).await?;
+            ctx.send(Action::PipelineAdd { name: team_name.clone(), operators: team, in_order: false }, Subject::in_folder(folder.clone())).await?;
             pipeline = team_name;
         }
         name
@@ -84,7 +84,7 @@ pub async fn start(ctx: &mut Context, inputs: DeploymentInputs) -> Result<Deploy
         ctx.ask.text_or_default(inputs.name, "Name the deployment", &pipeline)?
     };
     let spinner = ctx.ask.spinner("Starting the deployment and its commander");
-    let started = ctx.send(Command::DeploymentStart { folder, pipeline, name: Some(name) }).await;
+    let started = ctx.send(Action::DeploymentStart { pipeline, name: Some(name) }, Subject::in_folder(folder)).await;
     match (started, spinner) {
         (Ok(Reply::Deployment { deployment }), spinner) => {
             let done = format!("{} is running ({}); its commander is starting", deployment.name, pipeline_label(&deployment.pipeline));
@@ -106,7 +106,7 @@ pub async fn start(ctx: &mut Context, inputs: DeploymentInputs) -> Result<Deploy
 /// A closed deployment: named, or picked from the folder's.
 async fn pick_closed(ctx: &mut Context, prompt: &str) -> Result<String, String> {
     let closed: Vec<Deployment> = match ctx.named_deployment().map(str::to_string) {
-        Some(named) => match ctx.send(Command::DeploymentList { folder: None }).await? {
+        Some(named) => match ctx.send(Action::DeploymentList {}, Subject::default()).await? {
             Reply::Deployments { deployments } => deployments.into_iter().filter(|deployment| deployment.closed_ms.is_some() && (deployment.id == named || deployment.name == named)).collect(),
             other => return Err(format!("unexpected reply: {other:?}")),
         },
@@ -141,30 +141,24 @@ pub async fn run(ctx: &mut Context, action: Option<DeploymentAction>, inputs: De
             ctx.ask.outro(&format!("Add a mission with `{NAME} mission add`; `{NAME} status --watch` shows how it's going."));
             Ok(())
         }
-        DeploymentAction::Edit => {
+        DeploymentAction::Rename => {
             let deployment = ctx.deployment().await?;
-            let (name, pipeline) = match (inputs.name, inputs.pipeline) {
-                (None, None) if !ctx.ask.is_interactive() => return Err("say what to change: --name or --pipeline".into()),
-                (None, None) => {
-                    let what = vec![item("name", "Its name", deployment.name.clone()), item("pipeline", "Its pipeline", pipeline_label(&deployment.pipeline).to_string())];
-                    match ctx.ask.pick(None, "What should change?", what, "", "")? {
-                        "name" => (Some(ctx.ask.text(None, &format!("New name for {}", deployment.name), &deployment.name, "--name")?), None),
-                        _ => (None, Some(pick_pipeline(ctx, &deployment).await?)),
-                    }
-                }
-                given => given,
+            let name = ctx.ask.text(inputs.name, &format!("New name for {}", deployment.name), &deployment.name, "--name")?;
+            show(&ctx.send(Action::DeploymentRename { name }, Subject::in_deployment(deployment.id)).await?);
+            Ok(())
+        }
+        DeploymentAction::Repipe => {
+            let deployment = ctx.deployment().await?;
+            let pipeline = match inputs.pipeline {
+                Some(pipeline) => pipeline,
+                None => pick_pipeline(ctx, &deployment).await?,
             };
-            if let Some(name) = name {
-                show(&ctx.send(Command::DeploymentRename { deployment: deployment.id.clone(), name }).await?);
-            }
-            if let Some(pipeline) = pipeline {
-                show(&ctx.send(Command::DeploymentRepipe { deployment: deployment.id, pipeline }).await?);
-            }
+            show(&ctx.send(Action::DeploymentRepipe { pipeline }, Subject::in_deployment(deployment.id)).await?);
             Ok(())
         }
         DeploymentAction::Reopen => {
             let id = pick_closed(ctx, "Reopen which deployment?").await?;
-            let Reply::Deployment { deployment } = ctx.send(Command::DeploymentReopen { deployment: id }).await? else { return Err("unexpected reply".into()) };
+            let Reply::Deployment { deployment } = ctx.send(Action::DeploymentReopen {}, Subject::in_deployment(id)).await? else { return Err("unexpected reply".into()) };
             ctx.ask.success(format!("reopened {}; its commander is starting", deployment.name));
             Ok(())
         }
@@ -174,7 +168,7 @@ pub async fn run(ctx: &mut Context, action: Option<DeploymentAction>, inputs: De
             if !ctx.ask.confirm(inputs.yes, prompt)? {
                 return Ok(());
             }
-            show(&ctx.send(Command::DeploymentDelete { deployment: id }).await?);
+            show(&ctx.send(Action::DeploymentDelete {}, Subject::in_deployment(id)).await?);
             Ok(())
         }
         DeploymentAction::Close => {
@@ -182,7 +176,7 @@ pub async fn run(ctx: &mut Context, action: Option<DeploymentAction>, inputs: De
             if !ctx.ask.confirm(inputs.yes, &format!("Close {}? Every session in it ends.", deployment.name))? {
                 return Ok(());
             }
-            ctx.send(Command::DeploymentClose { deployment: deployment.id }).await?;
+            ctx.send(Action::DeploymentClose {}, Subject::in_deployment(deployment.id)).await?;
             ctx.ask.success(format!("closed {}", deployment.name));
             Ok(())
         }

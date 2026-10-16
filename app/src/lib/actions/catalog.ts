@@ -175,7 +175,7 @@ const post = (deployment: string, kind: 'paused' | 'resumed' | 'answer' | 'messa
   askLegion({ name: 'entry.post', data: { kind, to: extra.to ?? null, text, answers: extra.answers ?? null } }, { deployment, mission: extra.mission ?? null })
 
 export const ACTIONS: readonly Action[] = [
-  // Folders: `legion setup`.
+  // Folders: `legion folder`.
   {
     id: 'folder.add',
     group: 'Folder',
@@ -515,7 +515,7 @@ export const ACTIONS: readonly Action[] = [
     steps: [deploymentStep(), missionStep('No mission is done yet.', mission => mission.status === 'done')],
     run: (answers) => send({ name: 'mission.finish', data: {} }, { deployment: textOf(answers.deployment), mission: textOf(answers.mission) }, 'Finished.'),
   },
-  // Talking to the team: `legion answer` and `legion send`.
+  // Talking to the team: `legion entry post`.
   {
     id: 'question.answer',
     group: 'Answer',

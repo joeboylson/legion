@@ -20,7 +20,13 @@ use std::{
 };
 
 use legion_client::Client;
-use legion_proto::{Caller, Command, MissionId, Reply, SessionInfo};
+use legion_proto::{Action, Caller, MissionId, NewEntry, Reply, SessionInfo, Subject};
+
+/// `entry` as the `entry.post` action that adds it, and what it's about.
+pub fn entry_post(deployment: &str, entry: NewEntry) -> (Action, Subject) {
+    let NewEntry { kind, mission, to, text, answers } = entry;
+    (Action::EntryPost { kind, to, text, answers }, Subject { mission, ..Subject::in_deployment(deployment) })
+}
 
 pub const OPERATOR: &str = "echoer";
 pub const PIPELINE: &str = "solo";
@@ -113,38 +119,45 @@ impl ThrowawayLegion {
         Client::at_as(self.socket.clone(), Some(caller))
     }
 
-    pub async fn send(&mut self, command: Command) -> Reply {
-        self.client.ask(command).await.unwrap()
+    pub async fn send(&mut self, action: Action, subject: Subject) -> Reply {
+        self.client.ask_action(action, subject).await.unwrap()
+    }
+
+    /// Posts `entry` to the deployment log as the admin.
+    pub async fn post(&mut self, deployment: &str, entry: NewEntry) -> Reply {
+        let (action, subject) = entry_post(deployment, entry);
+        self.send(action, subject).await
     }
 
     /// The folder, one operator, and a one-step pipeline with it.
     pub async fn set_up_folder(&mut self) {
         let folder = self.folder();
-        self.send(Command::FolderAdd { path: folder.clone() }).await;
+        self.send(Action::FolderAdd {}, Subject::in_folder(folder.clone())).await;
         let definition = "Say echo, then hand off.".to_string();
-        self.send(Command::OperatorAdd { folder: folder.clone(), name: OPERATOR.into(), definition, limit: None }).await;
-        self.send(Command::PipelineAdd { folder, name: PIPELINE.into(), operators: vec![OPERATOR.into()], in_order: true }).await;
+        self.send(Action::OperatorAdd { name: OPERATOR.into(), definition, limit: None }, Subject::in_folder(folder.clone())).await;
+        self.send(Action::PipelineAdd { name: PIPELINE.into(), operators: vec![OPERATOR.into()], in_order: true }, Subject::in_folder(folder)).await;
     }
 
     /// Starts a deployment with one mission. Returns the deployment's ID.
     pub async fn start_deployment_with_a_mission(&mut self) -> String {
-        let Reply::Deployment { deployment } = self.send(Command::DeploymentStart { folder: self.folder(), pipeline: PIPELINE.into(), name: None }).await else {
+        let Reply::Deployment { deployment } = self.send(Action::DeploymentStart { pipeline: PIPELINE.into(), name: None }, Subject::in_folder(self.folder())).await else {
             panic!("no deployment");
         };
-        self.send(Command::MissionAdd { deployment: deployment.id.clone(), title: "tiny".into(), body: "Say echo.".into() }).await;
+        self.send(Action::MissionAdd { title: "tiny".into(), body: "Say echo.".into() }, Subject::in_deployment(deployment.id.clone())).await;
         deployment.id
     }
 
     /// The deployment's oldest mission.
     pub async fn first_mission(&mut self, deployment: &str) -> MissionId {
-        let Reply::Missions { missions } = self.send(Command::MissionList { deployment: deployment.into() }).await else { panic!("no missions") };
+        let Reply::Missions { missions } = self.send(Action::MissionList {}, Subject::in_deployment(deployment)).await else { panic!("no missions") };
         missions.into_iter().next().expect("a mission").id
     }
 
     /// Names the mission by its tail, as an operator would.
     pub async fn start_operator(&mut self, deployment: &str) -> Result<Reply, String> {
         let mission = self.first_mission(deployment).await;
-        self.client.ask(Command::SessionStart { deployment: deployment.into(), operator: OPERATOR.into(), mission: Some(mission.tail().into()), part: None }).await
+        let on_mission = Subject::in_deployment(deployment).on_mission(mission.tail());
+        self.client.ask_action(Action::SessionStart { operator: OPERATOR.into(), prompt: None }, on_mission).await
     }
 
     /// Starts a deployment and the operator on its first mission. Returns
@@ -156,7 +169,7 @@ impl ThrowawayLegion {
     }
 
     pub async fn set_operator_model(&mut self, model: &str) {
-        self.send(Command::OperatorSet { folder: self.folder(), name: OPERATOR.into(), limit: None, model: Some(model.into()), permission_mode: None }).await;
+        self.send(Action::OperatorSet { name: OPERATOR.into(), limit: None, model: Some(model.into()), permission_mode: None }, Subject::in_folder(self.folder())).await;
     }
 
     pub fn setup_file(&self, name: &str) -> PathBuf {
@@ -168,7 +181,7 @@ impl ThrowawayLegion {
     }
 
     pub async fn sessions(&mut self, deployment: &str) -> Vec<SessionInfo> {
-        let Reply::Sessions { sessions } = self.send(Command::SessionList { deployment: Some(deployment.into()) }).await else { panic!("no sessions") };
+        let Reply::Sessions { sessions } = self.send(Action::SessionList {}, Subject::in_deployment(deployment)).await else { panic!("no sessions") };
         sessions
     }
 

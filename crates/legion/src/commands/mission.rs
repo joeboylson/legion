@@ -1,6 +1,6 @@
 //! `mission`: add, list, read, pause, resume, mark done or finish missions.
 
-use legion_proto::{Command, Deployment, EntryKind, LogFilter, Mission, MissionStatus, NewEntry, Reply, NAME};
+use legion_proto::{Action, Deployment, EntryKind, LogFilter, Mission, MissionStatus, Reply, Subject, NAME};
 
 use crate::{
     arguments::MissionAction,
@@ -36,7 +36,7 @@ async fn deployment_for_new_mission(ctx: &mut Context, has_named_deployment: boo
 }
 
 async fn missions(ctx: &mut Context, deployment: &Deployment) -> Result<Vec<Mission>, String> {
-    match ctx.send(Command::MissionList { deployment: deployment.id.clone() }).await? {
+    match ctx.send(Action::MissionList {}, Subject::in_deployment(deployment.id.clone())).await? {
         Reply::Missions { missions } => Ok(missions),
         other => Err(format!("unexpected reply: {other:?}")),
     }
@@ -50,9 +50,10 @@ fn mission_items(missions: &[Mission], wanted: impl Fn(&Mission) -> bool) -> Vec
         .collect()
 }
 
+/// A pause or resume is an entry on the mission: `entry.post`, as the commander's tools post it.
 async fn post(ctx: &mut Context, deployment: &Deployment, kind: EntryKind, mission: String, text: String) -> Result<(), String> {
-    let entry = NewEntry { kind, mission: Some(mission), to: None, text, answers: None };
-    show(&ctx.send(Command::Post { deployment: deployment.id.clone(), entry }).await?);
+    let on_mission = Subject::in_deployment(deployment.id.clone()).on_mission(mission);
+    show(&ctx.send(Action::EntryPost { kind, to: None, text, answers: None }, on_mission).await?);
     Ok(())
 }
 
@@ -62,7 +63,7 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
         let deployment = deployment_for_new_mission(ctx, has_named_deployment).await?;
         let title = ctx.ask.text(inputs.title, "Mission title", "Autumn rain haiku", "--title")?;
         let body = ctx.ask.long_text(inputs.text, inputs.file, "What should it get done?", "Details, links, and what done looks like.")?;
-        let Reply::Missions { missions: added } = ctx.send(Command::MissionAdd { deployment: deployment.id.clone(), title, body }).await? else { return Err("unexpected reply".into()) };
+        let Reply::Missions { missions: added } = ctx.send(Action::MissionAdd { title, body }, Subject::in_deployment(deployment.id.clone())).await? else { return Err("unexpected reply".into()) };
         let added_tail = added.first().map(|mission| format!("#{} ", mission.id.tail())).unwrap_or_default();
         ctx.ask.outro(&format!("Added mission {added_tail}to {}. `{NAME} status --watch` shows how it's going.", deployment.name));
         return Ok(());
@@ -85,15 +86,15 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
         MissionAction::Read => {
             let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, |_| true), "--mission", &empty)?;
             if !inputs.watch {
-                show(&ctx.send(Command::MissionRead { deployment: deployment.id, mission: mission_key }).await?);
+                show(&ctx.send(Action::MissionRead {}, Subject::in_deployment(deployment.id).on_mission(mission_key)).await?);
                 return Ok(());
             }
             // Watched, it shows where it stands and each step so far, as they come.
             let live = start(true, ctx.ask.is_interactive())?;
             loop {
-                let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: mission_key.clone() }).await? else { return Err("unexpected reply".into()) };
+                let Reply::Mission { mission, .. } = ctx.send(Action::MissionRead {}, Subject::in_deployment(deployment.id.clone()).on_mission(mission_key.clone())).await? else { return Err("unexpected reply".into()) };
                 let filter = LogFilter { mission: Some(mission.id.as_str().into()), ..Default::default() };
-                let Reply::Entries { entries } = ctx.send(Command::Log { deployment: deployment.id.clone(), filter }).await? else { return Err("unexpected reply".into()) };
+                let Reply::Entries { entries } = ctx.send(Action::LogRead { filter }, Subject::in_deployment(deployment.id.clone())).await? else { return Err("unexpected reply".into()) };
                 if !present(live.as_ref(), &mission_view(&mission, &entries))? {
                     return Ok(());
                 }
@@ -114,12 +115,12 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
             let not_done = |mission: &Mission| mission.status != MissionStatus::Done;
             let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, not_done), "--mission", "every mission is done already")?;
             let why = ctx.ask.long_text(inputs.text, inputs.file, "Why is it done?", "The checker handed off to done and it was missed.")?;
-            show(&ctx.send(Command::MissionMarkDone { deployment: deployment.id, mission: mission_key, why }).await?);
+            show(&ctx.send(Action::MissionDone { why }, Subject::in_deployment(deployment.id).on_mission(mission_key)).await?);
             Ok(())
         }
         MissionAction::Finish => {
             let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, |mission| mission.status == MissionStatus::Done), "--mission", "no mission is done yet")?;
-            show(&ctx.send(Command::MissionFinish { deployment: deployment.id, mission: mission_key }).await?);
+            show(&ctx.send(Action::MissionFinish {}, Subject::in_deployment(deployment.id).on_mission(mission_key)).await?);
             Ok(())
         }
     }

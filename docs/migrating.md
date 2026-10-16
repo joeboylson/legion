@@ -40,7 +40,7 @@ claude mcp list | grep legion                # the old version's Legion tools
    too. Remove it there with `-s project` or `-s local`, from that project.
 4. Each project the old version ran in has an old-format `.legion/` folder.
    The new version uses the same folder name, so move the old one aside
-   first: `mv .legion .legion-tmux`. Run `legion setup init` later (step 5)
+   first: `mv .legion .legion-tmux`. Run `legion folder add` later (step 5)
    and copy over any operator definitions you want to keep
    (`.legion-tmux/operators/<name>/definition.md` into
    `.legion/operators/<name>/`).
@@ -86,5 +86,5 @@ legion status                                # in a folder Legion knows
 tail -n 20 ~/.local/share/legion/legiond.log
 ```
 
-Open http://127.0.0.1:4610 for the app. In a new project, `legion setup
-init` creates `.legion/`. See [legion.md](legion.md) for everything else.
+Open http://127.0.0.1:4610 for the app. In a new project, `legion folder
+add` creates `.legion/`. See [legion.md](legion.md) for everything else.

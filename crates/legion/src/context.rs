@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use legion_client::Client;
-use legion_proto::{Command, Deployment, FolderDetail, Reply, NAME};
+use legion_proto::{Action, Deployment, FolderDetail, Reply, Subject, NAME};
 
 use crate::ask::{item, Asker};
 
@@ -40,8 +40,8 @@ impl Context {
         self.deployment_flag.is_some()
     }
 
-    pub async fn send(&mut self, command: Command) -> Result<Reply, String> {
-        self.client.ask(command).await
+    pub async fn send(&mut self, action: Action, subject: Subject) -> Result<Reply, String> {
+        self.client.ask_action(action, subject).await
     }
 
     /// The folder's key for legiond: --folder, or the path of the folder you're in.
@@ -52,11 +52,11 @@ impl Context {
         let here = std::env::current_dir().map_err(|error| error.to_string())?;
         find_setup_root(&here)
             .map(|root| root.to_string_lossy().into_owned())
-            .ok_or_else(|| format!("{} isn't in a Legion folder: set one up with `{NAME} setup`, or name one with --folder", here.display()))
+            .ok_or_else(|| format!("{} isn't in a Legion folder: set one up with `{NAME} folder add`, or name one with --folder", here.display()))
     }
 
     pub async fn read_folder(&mut self, key: &str) -> Result<FolderDetail, String> {
-        match self.send(Command::FolderRead { folder: key.to_string() }).await? {
+        match self.send(Action::FolderRead {}, Subject::in_folder(key)).await? {
             Reply::FolderDetail { detail } => Ok(detail),
             other => Err(format!("unexpected reply: {other:?}")),
         }
@@ -71,14 +71,14 @@ impl Context {
         if self.folder_flag.is_some() {
             return self.read_folder(&key).await;
         }
-        self.send(Command::FolderAdd { path: key.clone() }).await?;
+        self.send(Action::FolderAdd {}, Subject::in_folder(key.clone())).await?;
         self.read_folder(&key).await
     }
 
     /// The open deployment this command means.
     pub async fn deployment(&mut self) -> Result<Deployment, String> {
         if let Some(named) = self.deployment_flag.clone() {
-            let Reply::Deployments { deployments } = self.send(Command::DeploymentList { folder: None }).await? else { return Err("unexpected reply".into()) };
+            let Reply::Deployments { deployments } = self.send(Action::DeploymentList {}, Subject::default()).await? else { return Err("unexpected reply".into()) };
             let matching: Vec<Deployment> = deployments.into_iter().filter(|deployment| deployment.id == named || deployment.name == named).collect();
             let open: Vec<&Deployment> = matching.iter().filter(|deployment| deployment.closed_ms.is_none()).collect();
             return match (open.as_slice(), matching.is_empty()) {

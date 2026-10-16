@@ -125,22 +125,24 @@ web address is the admin `via: "web"`; on the socket a client may say `cli`,
 `app` or `mcp`, and speaks as the admin or as a session; `actor.machine` is
 always this machine.
 
-## Where the words differ from the `legion` command
+## The `legion` command's words
 
-The `legion` command keeps its words until it sends actions itself; then it
-takes these names.
+`legion <noun> <verb>` sends `<noun>.<verb>`, with `via: "cli"`; Legion's
+tools send theirs with `via: "mcp"` and keep their own names (`handoff`,
+`send` …): they're tools, not actions. A few commands don't send their own
+name:
 
-- `legion setup init`, `show` and `remove` send `folder.add` (and
-  `settings.set`), `folder.read` and `folder.remove`.
-- `legion operator edit` sends `operator.set`, and `legion pipeline edit`
-  sends `pipeline.edit`. Changing what an operator does is `operator.define`
-  (the app's editor; the command opens the file instead).
-- `legion deployment edit` sends `deployment.rename`, `deployment.repipe` or
-  both. They stay two actions: each changes one thing and says so in the log,
-  so a hook can match either, and one can't half-succeed.
-- `legion mission done` is `mission.done`; `legion session watch` reads
-  `session.screen`; `legion channel permissions` becomes `channel.switch`.
-- `legion send` and `legion answer` post entries: `entry.post`.
+- `legion folder add` sends `folder.add`, then `settings.set` when a
+  setting is given or picked.
+- `legion operator list` and `legion pipeline list` read `folder.read`.
+- `legion operator define` and `legion pipeline edit` open the file in your
+  editor when no text is given; Legion sees the change itself, as it does
+  any edit to `.legion/`.
+- `legion mission pause` and `resume` post entries (`entry.post`, kinds
+  `paused` and `resumed`), as the commander's tools do.
+- `legion status` reads several things at once, and `legion log` reads
+  `log.read`. A `--watch` view reads again every 2 seconds; `legion log
+  --watch` follows `events.watch` instead.
 
 Entry kinds in the log (`mission_added`, `handoff` …) stay as they are:
 they're kinds of log entry, not actions.

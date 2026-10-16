@@ -30,7 +30,7 @@ the Legion app. No tmux. The design and its reasons are in
 ```sh
 legion service install --claude ~/.local/bin/claude   # runs legiond now and at every login
 cd ~/code/myapp
-legion setup init                                   # sets up .legion/ here
+legion folder add                                   # sets up .legion/ here
 legion deployment start --pipeline feature --name first   # starts a commander
 legion mission add --title "Add a login page" --text "…"
 ```
@@ -55,6 +55,25 @@ which restarts legiond; `legion service remove` stops it for good. To run
 it by hand instead: `legiond --claude ~/.local/bin/claude`. The service is
 allowed 8192 open files, and legiond closes any socket connection that has
 been silent for 5 minutes.
+
+### The `legion` command
+
+`legion <noun> <verb>` sends the action `<noun>.<verb>`
+([actions.md](actions.md)), so a hook or the log names it the same way.
+Whatever a command needs and wasn't given as a flag, it asks for in a
+terminal; `legion` alone lists the commands.
+
+- `legion folder add`, `read`, `remove`; `legion settings set` (`--check`, `--mode`).
+- `legion operator add`, `set` (copies, model, mode), `define` (what it does;
+  opens its file in your editor without `--text` or `--file`), `remove`, `list`.
+- `legion pipeline add`, `edit` (`--file`, or your editor), `remove`, `list`.
+- `legion deployment start`, `list`, `rename`, `repipe`, `close`, `reopen`, `delete`.
+- `legion mission add`, `list`, `read`, `pause`, `resume`, `done`, `finish`.
+- `legion entry post`: a message (`--to`) or an answer (`--question`).
+- `legion session stop`, `screen` (`--watch` keeps it on view), `key`.
+- `legion channel status`, `open`, `close`, `subscribe`, `unsubscribe`, `switch`, `log`.
+- `legion status` and `legion log` read; `legion service` installs legiond
+  and sends nothing.
 
 ## Callouts
 
@@ -112,7 +131,7 @@ runs on Claude Code as before. The harness `claude-code` is Claude Code too.
 Any other harness needs `.legion/harnesses/<harness>.json`, or the operator
 won't start ("no harness opencode in .legion/harnesses/"). Legion ships one for
 OpenCode in `templates/harnesses/opencode.json`; copy it in by hand.
-`legion setup init` doesn't. A copy made before Legion read OpenCode's state
+`legion folder add` doesn't. A copy made before Legion read OpenCode's state
 makes its own password and has no `{password}`: copy the file in again, or the
 session shows "can't see this session's state".
 

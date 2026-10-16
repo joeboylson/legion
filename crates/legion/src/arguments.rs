@@ -1,6 +1,7 @@
 //! The legion command's arguments. Each command does one kind of thing; the
 //! word after it picks what to do (it asks when left out), and each input
 //! has one flag. Whatever isn't given is asked for, in a terminal.
+//! `legion <noun> <verb>` sends the action `<noun>.<verb>` (docs/actions.md).
 
 use clap::{Parser, Subcommand, ValueEnum};
 use legion_proto::ENV_DEPLOYMENT;
@@ -30,9 +31,9 @@ pub enum Top {
         #[arg(long)]
         watch: bool,
     },
-    /// Set up Legion in this folder, show its setup, or remove it.
-    Setup {
-        action: Option<SetupAction>,
+    /// Add this folder to Legion (setting it up), read its setup, or remove it.
+    Folder {
+        action: Option<FolderAction>,
         /// The command that checks a mission's work, such as `npm test`.
         #[arg(long)]
         check: Option<String>,
@@ -42,7 +43,17 @@ pub enum Top {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Add, edit, remove or list operators.
+    /// Set the folder's check command and the permission mode its sessions start in.
+    Settings {
+        action: Option<SettingsAction>,
+        /// The command that checks a mission's work, such as `npm test`; empty takes it away.
+        #[arg(long)]
+        check: Option<String>,
+        /// The permission mode sessions start in: acceptEdits, auto, bypassPermissions, manual, dontAsk or plan.
+        #[arg(long)]
+        mode: Option<String>,
+    },
+    /// Add, set, define, remove or list operators.
     Operator {
         action: Option<OperatorAction>,
         #[arg(long)]
@@ -50,7 +61,7 @@ pub enum Top {
         /// What it does.
         #[arg(long, conflicts_with = "file")]
         text: Option<String>,
-        /// What it does, from a file.
+        /// What it does, from a file; without this or --text, define opens it in your editor.
         #[arg(long)]
         file: Option<String>,
         /// How many copies may run at once.
@@ -75,19 +86,22 @@ pub enum Top {
         operators: Option<Vec<String>>,
         #[arg(long)]
         route: Option<Route>,
+        /// For edit: the pipeline's new text, from a file; without it, edit opens the pipeline in your editor.
+        #[arg(long)]
+        file: Option<String>,
         #[arg(long, short)]
         yes: bool,
     },
-    /// Start, list, edit (rename it or change its pipeline), close, reopen or delete deployments.
+    /// Start, list, rename, repipe (change its pipeline), close, reopen or delete deployments.
     Deployment {
         action: Option<DeploymentAction>,
-        /// The pipeline to run, or for edit to move to; `none` for no pipeline, where the commander picks who goes next.
+        /// The pipeline to run, or for repipe to move to; `none` for no pipeline, where the commander picks who goes next.
         #[arg(long)]
         pipeline: Option<String>,
         /// With no pipeline, the team, comma-separated, when it isn't every operator.
         #[arg(long, value_delimiter = ',')]
         team: Option<Vec<String>>,
-        /// The deployment's name; for edit, its new name.
+        /// The deployment's name; for rename, its new name.
         #[arg(long)]
         name: Option<String>,
         #[arg(long, short)]
@@ -111,9 +125,13 @@ pub enum Top {
         #[arg(long)]
         watch: bool,
     },
-    /// Answer a question waiting on you.
-    Answer {
-        /// The question's entry number.
+    /// Post to the deployment log: send someone a message, or answer a question waiting on you.
+    Entry {
+        action: Option<EntryAction>,
+        /// A message's running position, such as commander or builder-2.
+        #[arg(long, conflicts_with = "question")]
+        to: Option<String>,
+        /// The entry number of the question it answers.
         #[arg(long)]
         question: Option<i64>,
         #[arg(long, conflicts_with = "file")]
@@ -121,17 +139,7 @@ pub enum Top {
         #[arg(long)]
         file: Option<String>,
     },
-    /// Send an operator a message.
-    Send {
-        /// A running position, such as commander or builder-2.
-        #[arg(long)]
-        to: Option<String>,
-        #[arg(long, conflicts_with = "file")]
-        text: Option<String>,
-        #[arg(long)]
-        file: Option<String>,
-    },
-    /// Stop or watch a session, or press a key in one.
+    /// Stop a session, read its screen, or press a key in it.
     Session {
         action: Option<SessionAction>,
         /// A running position, such as builder-2.
@@ -140,6 +148,9 @@ pub enum Top {
         /// enter, esc, up, down or tab.
         #[arg(long)]
         key: Option<String>,
+        /// Keep the screen on view, updated as it changes.
+        #[arg(long)]
+        watch: bool,
         #[arg(long, short)]
         yes: bool,
     },
@@ -164,7 +175,7 @@ pub enum Top {
         #[arg(long)]
         export: Option<String>,
     },
-    /// Link this Legion with others: see, open, close or subscribe to channels, and set permissions.
+    /// Link this Legion with others: see, open, close or subscribe to channels, and switch a deployment's sending and receiving.
     Channel {
         action: Option<ChannelAction>,
         #[arg(long)]
@@ -225,10 +236,25 @@ macro_rules! choices {
     };
 }
 
-choices!(SetupAction { Init => "Set up this folder, or change its settings", Show => "Show its operators, pipelines and settings", Remove => "Remove this folder from Legion" });
-choices!(OperatorAction { Add => "Add an operator", Edit => "Edit an operator", Remove => "Remove an operator", List => "List the operators" });
+choices!(FolderAction { Add => "Add this folder to Legion, setting it up", Read => "Show its operators, pipelines and settings", Remove => "Remove this folder from Legion" });
+choices!(SettingsAction { Set => "Set the check command and the permission mode" });
+choices!(OperatorAction {
+    Add => "Add an operator",
+    Set => "Set an operator's copies, model or permission mode",
+    Define => "Change what an operator does",
+    Remove => "Remove an operator",
+    List => "List the operators",
+});
 choices!(PipelineAction { Add => "Add a pipeline", Edit => "Edit a pipeline's file", Remove => "Remove a pipeline", List => "List the pipelines" });
-choices!(DeploymentAction { Start => "Start a deployment", List => "List the deployments", Edit => "Rename a deployment, or change its pipeline", Close => "Close a deployment", Reopen => "Reopen a closed deployment", Delete => "Delete a closed deployment for good" });
+choices!(DeploymentAction {
+    Start => "Start a deployment",
+    List => "List the deployments",
+    Rename => "Rename a deployment",
+    Repipe => "Move a deployment to another pipeline",
+    Close => "Close a deployment",
+    Reopen => "Reopen a closed deployment",
+    Delete => "Delete a closed deployment for good",
+});
 choices!(MissionAction {
     Add => "Add a mission",
     List => "List the missions",
@@ -238,14 +264,15 @@ choices!(MissionAction {
     Done => "Mark a mission done, and finish it",
     Finish => "Finish a done mission",
 });
-choices!(SessionAction { Stop => "Stop a session", Watch => "Watch a session's screen", Key => "Press a key in a session" });
+choices!(EntryAction { Post => "Send a message, or answer a question" });
+choices!(SessionAction { Stop => "Stop a session", Screen => "Read a session's screen", Key => "Press a key in a session" });
 choices!(ChannelAction {
     Status => "Show the channels",
     Open => "Host a channel",
     Close => "Stop hosting the channel",
     Subscribe => "Subscribe to another Legion's channel",
     Unsubscribe => "Unsubscribe from a channel",
-    Permissions => "Set a deployment's channel permissions: whether it can send and receive",
+    Switch => "Switch whether a deployment can send and receive",
     Log => "Show what the channels carried",
 });
 choices!(ServiceChoice { Install => "Install the service and start it", Remove => "Stop the service and remove it" });
