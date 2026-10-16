@@ -47,7 +47,7 @@ Every action, result and event is one envelope:
     "via": "app"               // cli | app | mcp | addon | web | channel:<adapter>
   },
   "subject": {                 // what it's about; hooks can match on these
-    "folder": null, "deployment": "d_4f2", "mission": 3, "part": null, "position": null
+    "folder": null, "deployment": "d_4f2", "mission": "01JA2…BNCD7Q", "part": null, "position": null
   },
   "data": { },                 // the action's own fields, typed per name in legion-proto
   "cause": "01JA1…",           // the envelope that led to this one, if any
@@ -81,8 +81,8 @@ A builder handing off to the reviewer:
 ```json
 { "type": "action", "name": "entry.post",
   "actor": { "kind": "session", "deployment": "d_4f2", "position": "builder", "via": "mcp" },
-  "subject": { "deployment": "d_4f2", "mission": 3 },
-  "data": { "kind": "handoff", "to": "reviewer", "text": "Ready for review on mission/3" } }
+  "subject": { "deployment": "d_4f2", "mission": "01JA2…BNCD7Q" },
+  "data": { "kind": "handoff", "to": "reviewer", "text": "Ready for review on mission/BNCD7Q" } }
 ```
 
 Running it gives an `entry.added` event whose `cause` is this action, and that

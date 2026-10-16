@@ -2263,6 +2263,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+ "ulid",
 ]
 
 [[package]]
@@ -4897,6 +4898,7 @@ checksum = "04f903f293d11f31c0c29e4148f6dc0d033a7f80cebc0282bea147611667d289"
 dependencies = [
  "getrandom 0.2.17",
  "rand 0.8.8",
+ "serde",
  "web-time",
 ]
 

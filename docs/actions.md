@@ -1,0 +1,122 @@
+# Actions, results and events
+
+Every name an envelope can carry ([hooks.md](hooks.md) says why). Names are
+`noun.verb`; events are in the past tense. The types are in
+`crates/legion-proto/src/envelope.rs`, and a test checks this list against
+them, both ways.
+
+An envelope's `subject` holds the IDs it's about (`folder`, `deployment`,
+`mission`, `part`, `position`); `data` holds the rest. `mission` is a
+mission's ID, or enough of its end to name one, as a string.
+
+## Actions
+
+A result answers each one: `type: "result"`, the action's `name`,
+`reply_to` set to the action's `id`, and `outcome` either `{ "ok": <reply> }`
+(today's `Reply`) or `{ "error": "…" }`.
+
+| Name | Was | Subject | Data |
+|---|---|---|---|
+| `legion.ping` | `Ping` | | |
+| `events.watch` | `Watch` | | |
+| `folder.add` | `FolderAdd` | folder (its path) | |
+| `folder.list` | `FolderList` | | |
+| `folder.read` | `FolderRead` | folder | |
+| `folder.remove` | `FolderRemove` | folder | |
+| `settings.set` | `SettingsSet` | folder | check, permission_mode |
+| `operator.add` | `OperatorAdd` | folder | name, definition, limit |
+| `operator.remove` | `OperatorRemove` | folder | name |
+| `operator.set` | `OperatorSet` | folder | name, limit, model, permission_mode |
+| `operator.define` | `OperatorDefine` | folder | name, definition |
+| `pipeline.add` | `PipelineAdd` | folder | name, operators, in_order |
+| `pipeline.edit` | `PipelineWrite` | folder | name, text |
+| `pipeline.remove` | `PipelineRemove` | folder | name |
+| `deployment.start` | `DeploymentStart` | folder | pipeline, name |
+| `deployment.list` | `DeploymentList` | folder, if any | |
+| `deployment.rename` | `DeploymentRename` | deployment | name |
+| `deployment.repipe` | `DeploymentRepipe` | deployment | pipeline |
+| `deployment.close` | `DeploymentClose` | deployment | |
+| `deployment.reopen` | `DeploymentReopen` | deployment | |
+| `deployment.delete` | `DeploymentDelete` | deployment | |
+| `mission.add` | `MissionAdd` | deployment | title, body |
+| `mission.list` | `MissionList` | deployment | |
+| `mission.read` | `MissionRead` | deployment, mission | |
+| `mission.finish` | `MissionFinish` | deployment, mission | |
+| `mission.done` | `MissionMarkDone` | deployment, mission | why |
+| `mission.split` | `MissionSplit` | deployment, mission | parts |
+| `part.finish` | `PartFinish` | deployment, mission, part | note |
+| `session.start` | `SessionStart` | deployment, mission and part if any | operator |
+| `session.stop` | `SessionStop` | deployment, position | |
+| `session.list` | `SessionList` | deployment, if any | |
+| `session.screen` | `Screen` | deployment, position | |
+| `session.key` | `Key` | deployment, position | key |
+| `session.input` | `Input` | deployment, position | text |
+| `session.report` | new: the add-on's report | deployment, position, mission | activity, detail, addon_version, model, context_percent, final_answer |
+| `entry.post` | `Post` | deployment, mission if any | kind, to, text, answers |
+| `log.read` | `Log` | deployment | filter |
+| `tool.share` | `ToolShare` | deployment | file, summary |
+| `toolbox.read` | `ToolboxRead` | deployment | tool |
+| `callout.add` | `Callout` | deployment | text |
+| `callout.list` | `CalloutList` | deployment | |
+| `channel.open` | `ChannelOpen` | | port, key |
+| `channel.close` | `ChannelClose` | | |
+| `channel.subscribe` | `ChannelSubscribe` | | address, key |
+| `channel.unsubscribe` | `ChannelUnsubscribe` | | address |
+| `channel.status` | `ChannelStatus` | | |
+| `channel.deployments` | `ChannelDeployments` | deployment | |
+| `channel.describe` | `ChannelDescribe` | deployment | text |
+| `channel.send` | `ChannelSend` | deployment | to, text |
+| `channel.log` | `ChannelLog` | | limit |
+| `channel.switch` | `ChannelSwitch` | deployment | send, receive |
+| `hooks.trust` | new | folder | |
+| `hooks.status` | new | folder | |
+
+`session.report`, `hooks.trust` and `hooks.status` are named for the work
+that follows; legiond refuses them until then.
+
+## Events
+
+| Name | Was | Subject | Data |
+|---|---|---|---|
+| `entry.added` | `Event::Entry` | deployment, mission | entry |
+| `entry.delivered` | new | deployment, position, mission | entry |
+| `session.changed` | `Event::Session` | deployment, position, mission, part | session |
+| `channels.changed` | `Event::Channels` | | channels |
+| `channel.logged` | `Event::ChannelLogged` | | entry |
+| `setup.changed` | `Event::SetupChanged` | folder | |
+
+`entry.delivered` is for an entry handed to a session; legiond doesn't send
+it yet.
+
+## Who and how
+
+`actor.kind` is `admin`, `session`, `legion` or `remote`. `actor.via` is how
+it reached legiond: `cli`, `app`, `mcp`, `addon`, `web`, `opencode`,
+`channel:<adapter>`, `hook:<name>`, or `control:<adapter>` for a control
+adapter giving a deployment work (`control:folder` for missions dropped in a
+folder). Legion's own events and results have no `via`.
+
+legiond decides some of it whatever the envelope says: anything through the
+web address is the admin `via: "web"`; on the socket a client may say `cli`,
+`app` or `mcp`, and speaks as the admin or as a session; `actor.machine` is
+always this machine.
+
+## Where the words differ from the `legion` command
+
+The `legion` command keeps its words until it sends actions itself; then it
+takes these names.
+
+- `legion setup init`, `show` and `remove` send `folder.add` (and
+  `settings.set`), `folder.read` and `folder.remove`.
+- `legion operator edit` sends `operator.set`, and `legion pipeline edit`
+  sends `pipeline.edit`. Changing what an operator does is `operator.define`
+  (the app's editor; the command opens the file instead).
+- `legion deployment edit` sends `deployment.rename`, `deployment.repipe` or
+  both. They stay two actions: each changes one thing and says so in the log,
+  so a hook can match either, and one can't half-succeed.
+- `legion mission done` is `mission.done`; `legion session watch` reads
+  `session.screen`; `legion channel permissions` becomes `channel.switch`.
+- `legion send` and `legion answer` post entries: `entry.post`.
+
+Entry kinds in the log (`mission_added`, `handoff` …) stay as they are:
+they're kinds of log entry, not actions.
