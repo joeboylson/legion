@@ -342,8 +342,10 @@ mod tests {
         let Some(store) = fresh_test_store() else { return };
         store.add_deployment(&deployment("r", 1)).unwrap();
         store.add_entry("r", "builder", &note(EntryKind::Note, "one")).unwrap();
-        assert!(store.database.execute("UPDATE entries SET text = 'x'", &[]).is_err());
-        assert!(store.database.execute("DELETE FROM entries", &[]).is_err());
+        let changing = store.database.execute("UPDATE entries SET text = 'x'", &[]).unwrap_err();
+        assert!(changing.contains("deployment log entries never change"), "{changing}");
+        let removing = store.database.execute("DELETE FROM entries", &[]).unwrap_err();
+        assert!(removing.contains("only removed with their closed deployment"), "{removing}");
         assert!(store.database.execute("TRUNCATE entries", &[]).is_err());
         assert_eq!(store.entries("r", &LogFilter::default()).unwrap().len(), 1);
     }

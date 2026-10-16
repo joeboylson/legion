@@ -26,8 +26,12 @@ pub struct PostgresDatabase {
     is_schema_dropped_on_close: bool,
 }
 
+/// The error's own text is only its kind; what went wrong is in its cause.
 pub(crate) fn database_error(error: tokio_postgres::Error) -> String {
-    format!("database: {error}")
+    match std::error::Error::source(&error) {
+        Some(cause) => format!("database: {error}: {cause}"),
+        None => format!("database: {error}"),
+    }
 }
 
 /// A session with its search path on the schema, so queries name tables plainly.
