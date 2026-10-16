@@ -227,3 +227,10 @@ is written and tested, but legiond hasn't been reinstalled with it yet.
   one fix while the next was still being built.
 
 ## From the local AI runs (2026-10-15)
+
+## From the adapters work (2026-10-16)
+
+- **Load secrets from an env file.** The Postgres store reads its connection
+  string from a file named in `settings.json`. Give Legion one env file
+  (for example `~/.local/share/legion/.env`) that legiond loads at start, so
+  adapters read their secrets from there instead of one file each.
