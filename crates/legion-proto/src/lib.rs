@@ -11,7 +11,7 @@ pub mod command_actions;
 pub mod envelope;
 pub mod tools;
 
-pub use envelope::{Action, ActionResult, Actor, ActorKind, Body, Envelope, EventBody, Subject, Via};
+pub use envelope::{Action, ActionResult, Actor, ActorKind, Body, Envelope, EventBody, Subject, Via, ENVELOPE_VERSION};
 
 /// Every name the new version uses comes from this, so it can run beside
 /// today's Legion and switch to "legion" in one change.

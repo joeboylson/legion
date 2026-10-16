@@ -1,5 +1,5 @@
 //! legiond's shared state, and what everything else goes through: adding
-//! deployment log entries, telling watchers, and dispatching commands.
+//! deployment log entries and telling watchers. Actions come in through the door.
 
 use std::{
     collections::HashMap,
@@ -8,22 +8,20 @@ use std::{
     time::Instant,
 };
 
-use legion_proto::{role_of_position, Activity, Caller, Command, Entry, Event, MissionId, NewEntry, Reply, SessionInfo, HUMAN, LEGION};
+use legion_proto::{Activity, Entry, Envelope, EventBody, MissionId, NewEntry, SessionInfo, Subject, HUMAN, LEGION};
 use legion_store::{now_ms, RESTARTED_FRESH_REASON};
-use tokio::sync::broadcast;
 
 use crate::context_handover::{note_request, on_turn_end, HandoverAction};
 use crate::{
-    access::run_a_session_command_targets,
     channels::ChannelManager,
     activity_entries::entry_for_activity_change,
     unreported_turns::{is_announcements_only, next_turn_is_announcements_only, unreported_turn_message},
-    constants::{EVENT_BUFFER_SIZE, KNOWN_ADDON_VERSIONS},
+    constants::KNOWN_ADDON_VERSIONS,
     entry_routing::delivery_text,
+    events::{machine_name, Events},
     folder_state::{read_folder_registry, FolderState},
     machine_settings::{read_machine_settings, MachineSettings},
     request_replays::RequestReplays,
-    session_commands::StartRequest,
     sessions::Session,
     store_adapters::StoreAdapter,
 };
@@ -41,8 +39,9 @@ pub struct Config {
 pub struct Daemon {
     pub config: Config,
     pub state: Mutex<State>,
-    pub events: broadcast::Sender<Event>,
-    pub request_replays: RequestReplays,
+    pub events: Events,
+    /// Each action's result by who asked and its ID, to answer a repeat.
+    pub request_replays: RequestReplays<Envelope>,
     /// The channel this machine hosts and the ones it subscribes to.
     pub channels: ChannelManager,
     /// Set once legiond is stopping: sessions cut off by its exit are
@@ -116,7 +115,7 @@ impl Daemon {
                     .ok()
             })
             .collect();
-        let (events, _) = broadcast::channel(EVENT_BUFFER_SIZE);
+        let events = Events::new(machine_name());
         let state = State {
             folders,
             sessions: HashMap::new(),
@@ -137,8 +136,8 @@ impl Daemon {
     }
 
     pub fn announce_session(&self, info: &SessionInfo) {
-        // No one watching is fine.
-        let _ = self.events.send(Event::Session { session: info.clone() });
+        let subject = Subject { deployment: Some(info.deployment.clone()), mission: info.mission.clone().map(String::from), part: info.part, position: Some(info.position.clone()), ..Subject::default() };
+        self.events.send(EventBody::SessionChanged { session: info.clone() }, subject);
     }
 
     /// Adds an entry to a deployment's log and tells everyone watching.
@@ -147,7 +146,8 @@ impl Daemon {
             let state = self.state.lock().unwrap();
             state.deployment_store(deployment_id)?.add_entry(deployment_id, author, &entry)?
         };
-        let _ = self.events.send(Event::Entry { entry: added.clone() });
+        let subject = Subject { deployment: Some(added.deployment.clone()), mission: added.mission.clone().map(String::from), ..Subject::default() };
+        self.events.send(EventBody::EntryAdded { entry: added.clone() }, subject);
         Ok(added)
     }
 
@@ -295,84 +295,5 @@ impl Daemon {
     /// Holds the lock only while it looks.
     pub fn resolve_mission(&self, deployment_key: &str, mission_key: &str) -> Result<MissionId, String> {
         self.state.lock().unwrap().resolve_mission(deployment_key, mission_key)
-    }
-
-    /// A session may only act within its own deployment, and only as its role allows.
-    fn check_session_may_send(&self, caller: &Caller, command: &Command) -> Result<(), String> {
-        let role = role_of_position(&caller.position);
-        let Some(target_deployment) = run_a_session_command_targets(role, command)? else { return Ok(()) };
-        let state = self.state.lock().unwrap();
-        let (_, target) = state.find_deployment(target_deployment)?;
-        let (_, own) = state.find_deployment(&caller.deployment)?;
-        if target.id != own.id {
-            return Err(format!("{} can only act in its own deployment ({})", caller.position, own.name));
-        }
-        Ok(())
-    }
-
-    pub fn handle_command(self: &Arc<Self>, caller: Option<Caller>, command: Command) -> Result<Reply, String> {
-        if let Some(session_caller) = &caller {
-            self.check_session_may_send(session_caller, &command)?;
-        }
-        let author = caller.map(|session_caller| session_caller.position).unwrap_or_else(|| HUMAN.into());
-        match command {
-            Command::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into() }),
-            Command::Watch => Ok(Reply::Done),
-            Command::FolderAdd { path } => self.add_folder(&path),
-            Command::FolderList => Ok(self.list_folders()),
-            Command::FolderRemove { folder } => self.remove_folder(&folder),
-            Command::FolderRead { folder } => self.describe_folder(&folder),
-            Command::OperatorAdd { folder, name, definition, limit } => self.add_operator_to_folder(&folder, &name, &definition, limit),
-            Command::OperatorRemove { folder, name } => self.remove_operator_from_folder(&folder, &name),
-            Command::PipelineAdd { folder, name, operators, in_order } => self.add_pipeline_to_folder(&folder, &name, &operators, in_order),
-            Command::SettingsSet { folder, check, permission_mode } => self.set_folder_settings(&folder, check, permission_mode),
-            Command::OperatorSet { folder, name, limit, model, permission_mode } => self.set_operator_settings(&folder, &name, limit, model, permission_mode),
-            Command::OperatorDefine { folder, name, definition } => self.define_operator_in_folder(&folder, &name, &definition),
-            Command::PipelineWrite { folder, name, text } => self.write_pipeline_in_folder(&folder, &name, &text),
-            Command::PipelineRemove { folder, name } => self.remove_pipeline_from_folder(&folder, &name),
-            Command::DeploymentStart { folder, pipeline, name } => self.start_deployment(&folder, &pipeline, name),
-            Command::DeploymentList { folder } => Ok(self.list_deployments(folder.as_deref())),
-            Command::DeploymentClose { deployment } => self.close_deployment(&deployment),
-            Command::DeploymentRename { deployment, name } => self.rename_deployment(&deployment, &name),
-            Command::DeploymentDelete { deployment } => self.delete_deployment(&deployment),
-            Command::DeploymentReopen { deployment } => self.reopen_deployment(&deployment),
-            Command::DeploymentRepipe { deployment, pipeline } => self.repipe_deployment(&deployment, &pipeline),
-            Command::MissionAdd { deployment, title, body } => self.add_mission(&deployment, &title, &body),
-            Command::MissionList { deployment } => self.list_missions(&deployment),
-            Command::MissionRead { deployment, mission } => self.read_mission(&deployment, &self.resolve_mission(&deployment, &mission)?),
-            Command::MissionFinish { deployment, mission } => self.finish_mission(&deployment, &self.resolve_mission(&deployment, &mission)?),
-            Command::MissionMarkDone { deployment, mission, why } => self.mark_mission_done(&deployment, &author, &self.resolve_mission(&deployment, &mission)?, &why),
-            Command::SessionStart { deployment, operator, mission, part } => {
-                let mission = mission.map(|key| self.resolve_mission(&deployment, &key)).transpose()?;
-                let request = StartRequest { operator: &operator, mission: mission.as_ref(), part, position: None, starter: &author, first_prompt: None };
-                self.start_session_on(&deployment, request)
-            }
-            Command::SessionStop { deployment, position } => self.stop_session(&deployment, &position),
-            Command::SessionList { deployment } => self.list_sessions(deployment.as_deref()),
-            Command::Screen { deployment, position } => self.read_screen(&deployment, &position),
-            Command::Key { deployment, position, key } => self.press_key(&deployment, &position, &key),
-            Command::Input { deployment, position, text } => self.type_input(&deployment, &position, &text),
-            Command::Post { deployment, entry } => self.post_from_caller(&deployment, &author, entry),
-            Command::Log { deployment, filter } => {
-                let mission = filter.mission.as_ref().map(|key| self.resolve_mission(&deployment, key)).transpose()?;
-                self.read_log(&deployment, &legion_proto::LogFilter { mission: mission.map(String::from), ..filter })
-            }
-            Command::ToolShare { deployment, file, summary } => self.share_tool(&deployment, &author, &file, &summary),
-            Command::MissionSplit { deployment, mission, parts } => self.split_mission(&deployment, &self.resolve_mission(&deployment, &mission)?, &parts),
-            Command::PartFinish { deployment, mission, part, note } => self.finish_part(&deployment, &author, &self.resolve_mission(&deployment, &mission)?, part, &note),
-            Command::Callout { deployment, text } => self.call_out(&deployment, &author, &text),
-            Command::CalloutList { deployment } => self.list_callouts(&deployment),
-            Command::ToolboxRead { deployment, tool } => self.read_toolbox(&deployment, tool.as_deref()),
-            Command::ChannelOpen { port, key } => self.channels.open(port, key).map(|channels| Reply::Channels { channels }),
-            Command::ChannelClose => self.channels.close().map(|channels| Reply::Channels { channels }),
-            Command::ChannelSubscribe { address, key } => self.channels.subscribe(&address, &key).map(|channels| Reply::Channels { channels }),
-            Command::ChannelUnsubscribe { address } => self.channels.unsubscribe(&address).map(|channels| Reply::Channels { channels }),
-            Command::ChannelStatus => Ok(Reply::Channels { channels: self.channels.status() }),
-            Command::ChannelDeployments { deployment } => self.list_channel_deployments(&deployment),
-            Command::ChannelDescribe { deployment, text } => self.describe_on_channels(&deployment, &text),
-            Command::ChannelSend { deployment, to, text } => self.send_on_channels(&deployment, &to, &text),
-            Command::ChannelSwitch { deployment, send, receive } => self.set_channel_switches(&deployment, send, receive),
-            Command::ChannelLog { limit } => Ok(Reply::ChannelLog { entries: self.channels.log(limit) }),
-        }
     }
 }

@@ -123,6 +123,8 @@ pub const STRATEGIST_DISALLOWED_TOOLS: &[&str] = &["Edit", "Write", "NotebookEdi
 /// The strategist writes one per finished mission, so keep a few more than one run's worth.
 pub const RECENT_POSTMORTEM_COUNT: usize = 6;
 pub const EVENT_BUFFER_SIZE: usize = 1024;
+/// What a machine is called when `hostname` says nothing.
+pub const UNKNOWN_MACHINE_NAME: &str = "unknown machine";
 
 pub const MISSION_SLUG_MAX_LENGTH: usize = 40;
 pub const MISSION_BRANCH_PREFIX: &str = "mission/";

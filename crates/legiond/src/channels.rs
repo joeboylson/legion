@@ -16,7 +16,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use legion_proto::{ChannelDeployment, ChannelEnd, ChannelLogEntry, ChannelLogKind, ChannelSwitch, Channels, DeploymentSwitches, Event, HostedChannel, Subscription, LEGION};
+use legion_proto::{ChannelDeployment, ChannelEnd, ChannelLogEntry, ChannelLogKind, ChannelSwitch, Channels, DeploymentSwitches, EventBody, HostedChannel, Subject, Subscription, LEGION};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     net::{
@@ -24,7 +24,7 @@ use tokio::{
         TcpListener, TcpStream,
     },
     runtime::Handle,
-    sync::{broadcast, mpsc},
+    sync::mpsc,
     task::{JoinHandle, JoinSet},
     time::{interval, sleep, timeout},
 };
@@ -35,6 +35,7 @@ use crate::{
     channel_settings::{read_channel_settings, write_channel_settings, ChannelSettings, HostedSettings, SubscriptionSettings},
     channel_wire::{answer_hello, decode, encode, WireMessage},
     constants::{CHANNEL_CHECK_INTERVAL, CHANNEL_LISTEN_ADDRESS, CHANNEL_RECONNECT_DELAY, CHANNEL_SILENCE_LIMIT},
+    events::Events,
     ids::new_id,
 };
 
@@ -132,9 +133,8 @@ impl Live {
 
 struct Shared {
     live: Mutex<Live>,
-    events: broadcast::Sender<Event>,
-    /// This machine's name, as the other ends see it.
-    machine: String,
+    /// Also owns this machine's name, as the other ends see it.
+    events: Events,
     runtime: Option<Handle>,
     deliver: OnceLock<Deliver>,
     log: ChannelLog,
@@ -162,15 +162,13 @@ impl Shared {
                 Subscription { address: subscription.address.clone(), is_up: state.is_up, host_machine: state.host_machine, problem: state.problem }
             })
             .collect();
-        Channels { machine: self.machine.clone(), hosted, subscriptions, deployments: live.directory.clone(), switches: live.settings.switches.clone() }
+        Channels { machine: self.events.machine().to_string(), hosted, subscriptions, deployments: live.directory.clone(), switches: live.settings.switches.clone() }
     }
 
     /// Adds to the channel log, and tells everyone watching.
     fn note(&self, line: LogLine) {
         match self.log.record(line) {
-            Ok(entry) => {
-                let _ = self.events.send(Event::ChannelLogged { entry });
-            }
+            Ok(entry) => self.events.send(EventBody::ChannelLogged { entry }, Subject::default()),
             Err(error) => eprintln!("{LEGION}d: {error}"),
         }
     }
@@ -210,8 +208,7 @@ impl Shared {
         };
         team_lines.into_iter().for_each(|line| self.note(line));
         gone_notes.into_iter().for_each(|note| self.hand_over(note));
-        // No one watching is fine.
-        let _ = self.events.send(Event::Channels { channels: self.status() });
+        self.events.send(EventBody::ChannelsChanged { channels: self.status() }, Subject::default());
     }
 
     /// Hands something to the deployments here, away from any lock or connection.
@@ -257,9 +254,9 @@ pub struct ChannelManager {
 }
 
 impl ChannelManager {
-    pub fn new(data_folder: PathBuf, events: broadcast::Sender<Event>) -> ChannelManager {
+    pub fn new(data_folder: PathBuf, events: Events) -> ChannelManager {
         let log = ChannelLog::open(&data_folder);
-        let shared = Shared { live: Mutex::new(Live::default()), events, machine: machine_name(), runtime: Handle::try_current().ok(), deliver: OnceLock::new(), log };
+        let shared = Shared { live: Mutex::new(Live::default()), events, runtime: Handle::try_current().ok(), deliver: OnceLock::new(), log };
         ChannelManager { data_folder, shared: Arc::new(shared), tasks: Mutex::new(Tasks::default()) }
     }
 
@@ -269,7 +266,7 @@ impl ChannelManager {
     }
 
     pub fn machine(&self) -> &str {
-        &self.shared.machine
+        self.shared.events.machine()
     }
 
     pub fn status(&self) -> Channels {
@@ -473,16 +470,6 @@ fn new_key() -> String {
     format!("{}{}", new_id(), new_id())
 }
 
-fn machine_name() -> String {
-    std::process::Command::new("hostname")
-        .output()
-        .ok()
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "unknown machine".into())
-}
-
 async fn host(shared: Arc<Shared>, hosted: HostedSettings) {
     let listener = match TcpListener::bind((CHANNEL_LISTEN_ADDRESS, hosted.port)).await {
         Ok(listener) => listener,
@@ -526,7 +513,7 @@ async fn serve_subscriber(shared: Arc<Shared>, stream: TcpStream, address: Strin
     let (reading, mut writing) = stream.into_split();
     let mut lines = BufReader::new(reading).lines();
     let Ok(hello) = read_message(&mut lines).await else { return };
-    let answer = answer_hello(&hello, &key, &shared.machine);
+    let answer = answer_hello(&hello, &key, shared.events.machine());
     if write_message(&mut writing, &answer).await.is_err() {
         return;
     }
@@ -639,7 +626,7 @@ async fn subscribe_once(shared: &Shared, subscription: &SubscriptionSettings) ->
     };
     let (reading, mut writing) = stream.into_split();
     let mut lines = BufReader::new(reading).lines();
-    let hello = WireMessage::Hello { key: subscription.key.clone(), machine: shared.machine.clone() };
+    let hello = WireMessage::Hello { key: subscription.key.clone(), machine: shared.events.machine().to_string() };
     if let Err(problem) = write_message(&mut writing, &hello).await {
         return problem;
     }
@@ -698,6 +685,7 @@ async fn subscribe_once(shared: &Shared, subscription: &SubscriptionSettings) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::machine_name;
 
     async fn wait_for(manager: &ChannelManager, is_ready: impl Fn(&Channels) -> bool) -> Channels {
         for _ in 0..100 {
@@ -713,8 +701,7 @@ mod tests {
     fn manager() -> (ChannelManager, PathBuf) {
         let folder = std::env::temp_dir().join(format!("legion-channel-test-{}", new_id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let (events, _) = broadcast::channel(64);
-        (ChannelManager::new(folder.clone(), events), folder)
+        (ChannelManager::new(folder.clone(), Events::new(machine_name())), folder)
     }
 
     fn free_port() -> u16 {

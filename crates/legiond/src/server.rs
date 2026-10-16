@@ -1,6 +1,6 @@
 //! legiond's one address: a Unix socket only this machine can reach.
-//! Clients use its WebSocket; the add-on in each session uses two plain
-//! routes.
+//! Clients send action envelopes over its WebSocket and get results and
+//! events back; the add-on in each session uses two plain routes.
 
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -14,14 +14,16 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use legion_proto::{Activity, Caller, Command, Event, Outcome, Request, ServerMessage, NAME};
+use legion_proto::{Action, ActionResult, Activity, Body, Envelope, Outcome, Subject, NAME};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, timeout::RequestBodyTimeoutLayer};
+use ulid::Ulid;
 
 use crate::{
     constants::{IDLE_CONNECTION_LIMIT, ADDON_INBOX_ROUTE, ADDON_STATE_ROUTE, WEBSOCKET_ROUTE},
     daemon::{ActivityReport, Daemon},
+    listener_actors::{actor_on, Listener},
 };
 
 /// Clears a socket file left by a legiond that died, but refuses if
@@ -39,7 +41,7 @@ pub fn claim_socket(path: &Path) -> Result<(), String> {
 
 pub fn router(daemon: Arc<Daemon>) -> Router {
     let addon_routes = Router::new().route(ADDON_STATE_ROUTE, post(receive_addon_report)).route(ADDON_INBOX_ROUTE, get(hand_out_deliveries));
-    Router::new().route(WEBSOCKET_ROUTE, get(upgrade_to_websocket)).merge(closing_after_each_answer(addon_routes, IDLE_CONNECTION_LIMIT)).with_state(daemon)
+    Router::new().route(WEBSOCKET_ROUTE, get(upgrade_socket_websocket)).merge(closing_after_each_answer(addon_routes, IDLE_CONNECTION_LIMIT)).with_state(daemon)
 }
 
 /// Claude Code keeps the add-on's connections open for reuse and never
@@ -82,49 +84,70 @@ async fn hand_out_deliveries(State(daemon): State<Arc<Daemon>>, UrlPath(session_
     }
 }
 
-pub async fn upgrade_to_websocket(State(daemon): State<Arc<Daemon>>, websocket: WebSocketUpgrade) -> Response {
-    websocket.on_upgrade(move |socket| serve_client(daemon, socket))
+pub async fn upgrade_socket_websocket(State(daemon): State<Arc<Daemon>>, websocket: WebSocketUpgrade) -> Response {
+    websocket.on_upgrade(move |socket| serve_client(daemon, socket, Listener::Socket))
 }
 
-async fn send_message(socket: &mut WebSocket, message: &ServerMessage) -> Result<(), String> {
-    let text = serde_json::to_string(message).map_err(|error| error.to_string())?;
+pub async fn upgrade_web_websocket(State(daemon): State<Arc<Daemon>>, websocket: WebSocketUpgrade) -> Response {
+    websocket.on_upgrade(move |socket| serve_client(daemon, socket, Listener::Web))
+}
+
+async fn send_envelope(socket: &mut WebSocket, envelope: &Envelope) -> Result<(), String> {
+    let text = serde_json::to_string(envelope).map_err(|error| error.to_string())?;
     socket.send(Message::Text(text.into())).await.map_err(|error| error.to_string())
 }
 
-async fn answer_request(daemon: &Arc<Daemon>, text: &str) -> ServerMessage {
-    let request = match serde_json::from_str::<Request>(text) {
-        Ok(request) => request,
-        Err(error) => return ServerMessage::Reply { id: String::new(), outcome: Outcome::Error(format!("bad request: {error}")) },
-    };
-    let request_id = request.id.clone();
-    let Request { from, key, command, .. } = request;
-    let work = carry_out(daemon.clone(), from.clone(), command);
-    let outcome = match key {
-        Some(key) => daemon.request_replays.run_once(from, key, work).await,
-        None => work.await,
-    };
-    ServerMessage::Reply { id: request_id, outcome }
+/// An error result for text that isn't an envelope legiond can take, tied to
+/// the action's ID and name when the text has them.
+fn refuse_unreadable(daemon: &Daemon, text: &str, problem: String) -> Envelope {
+    let raw: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let reply_to = raw.get("id").and_then(serde_json::Value::as_str).and_then(|id| Ulid::from_string(id).ok());
+    let name = raw.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    daemon.result_of(name, reply_to, Subject::default(), Err(problem))
 }
 
-async fn carry_out(daemon: Arc<Daemon>, from: Option<Caller>, command: Command) -> Outcome {
-    // Starting a session blocks briefly; keep it off the async threads.
-    let result = tokio::task::spawn_blocking(move || daemon.handle_command(from, command))
-        .await
-        .unwrap_or_else(|error| Err(format!("{NAME}d failed: {error}")));
-    match result {
-        Ok(reply) => Outcome::Ok(reply),
-        Err(error) => Outcome::Error(error),
+/// The action in `text`, its actor as this listener lets it say, or the
+/// result refusing it.
+fn read_action(daemon: &Daemon, listener: Listener, text: &str) -> Result<Envelope, Envelope> {
+    let envelope = serde_json::from_str::<Envelope>(text).map_err(|error| refuse_unreadable(daemon, text, format!("can't read the envelope: {error}")))?;
+    match actor_on(listener, envelope.actor.clone(), daemon.events.machine()) {
+        Ok(actor) => Ok(Envelope { actor, ..envelope }),
+        Err(problem) => Err(daemon.result_of(envelope.body.name(), Some(envelope.id), envelope.subject, Err(problem))),
     }
 }
 
-fn asks_to_watch(text: &str) -> bool {
-    serde_json::from_str::<Request>(text).is_ok_and(|request| matches!(request.command, Command::Watch))
+async fn answer(daemon: &Arc<Daemon>, listener: Listener, text: &str) -> Envelope {
+    let envelope = match read_action(daemon, listener, text) {
+        Ok(envelope) => envelope,
+        Err(refusal) => return refusal,
+    };
+    let key = (envelope.actor.clone(), envelope.id);
+    let failed = {
+        let (failing_daemon, name, reply_to, subject) = (daemon.clone(), envelope.body.name(), Some(envelope.id), envelope.subject.clone());
+        move |problem: String| failing_daemon.result_of(name, reply_to, subject, Err(problem))
+    };
+    let failed_to_run = failed.clone();
+    let acting_daemon = daemon.clone();
+    let work = async move {
+        // Starting a session blocks briefly; keep it off the async threads.
+        let acted = tokio::task::spawn_blocking(move || acting_daemon.act(envelope)).await;
+        acted.unwrap_or_else(|error| failed(format!("{NAME}d failed: {error}")))
+    };
+    daemon.request_replays.run_once(key, work).await.unwrap_or_else(failed_to_run)
 }
 
-/// One client: a reply to each request, and once it asks to watch, every
+fn asks_to_watch(text: &str) -> bool {
+    serde_json::from_str::<Envelope>(text).is_ok_and(|envelope| matches!(envelope.body, Body::Action(Action::EventsWatch {})))
+}
+
+fn is_ok(result: &Envelope) -> bool {
+    matches!(&result.body, Body::Result(ActionResult { outcome: Outcome::Ok(_), .. }))
+}
+
+/// One client: a result for each action, and once it's let watch, every
 /// event too. Ends when the client goes away.
-async fn serve_client(daemon: Arc<Daemon>, mut socket: WebSocket) {
-    let mut watched_events: Option<broadcast::Receiver<Event>> = None;
+async fn serve_client(daemon: Arc<Daemon>, mut socket: WebSocket, listener: Listener) {
+    let mut watched_events: Option<broadcast::Receiver<Envelope>> = None;
     loop {
         let next_event = async {
             match watched_events.as_mut() {
@@ -138,13 +161,16 @@ async fn serve_client(daemon: Arc<Daemon>, mut socket: WebSocket) {
                     if matches!(incoming, Some(Ok(_))) { continue }
                     break;
                 };
-                if asks_to_watch(&text) {
-                    watched_events = Some(daemon.events.subscribe());
+                // Subscribed before the answer, so nothing that happens meanwhile is missed.
+                let subscription = asks_to_watch(&text).then(|| daemon.events.subscribe());
+                let result = answer(&daemon, listener, &text).await;
+                let is_let_watch = subscription.is_some() && is_ok(&result);
+                if is_let_watch {
+                    watched_events = subscription;
                 }
-                let reply = answer_request(&daemon, &text).await;
-                send_message(&mut socket, &reply).await
+                send_envelope(&mut socket, &result).await
             }
-            Some(event) = next_event => send_message(&mut socket, &ServerMessage::Event { event }).await,
+            Some(event) = next_event => send_envelope(&mut socket, &event).await,
         };
         if sent.is_err() {
             break;

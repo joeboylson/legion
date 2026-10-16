@@ -1,24 +1,26 @@
 //! What a session may ask legiond to do. The admin (a caller that isn't a
 //! session) may do everything; sessions only act in their own deployment.
 
-use legion_proto::{Command, EntryKind, Role, COMMANDER};
+use legion_proto::{Action, EntryKind, Role, Subject, COMMANDER};
 
 const STRATEGIST_REFUSAL: &str = "the strategist only suggests: it reads the deployment and sends the commander suggestions with suggest_speedup";
 
 /// The strategist reads, looks at screens, messages the commander, and
 /// writes postmortems and callouts: nothing else.
-fn strategist_command_targets(command: &Command) -> Result<Option<&str>, String> {
-    match command {
-        Command::Ping => Ok(None),
-        Command::MissionList { deployment } | Command::MissionRead { deployment, .. } | Command::Log { deployment, .. } | Command::Screen { deployment, .. } => {
-            Ok(Some(deployment))
-        }
-        Command::SessionList { deployment } => deployment.as_deref().map(Some).ok_or_else(|| "say which deployment".to_string()),
-        Command::Post { deployment, entry } if entry.kind == EntryKind::Message && entry.to.as_deref() == Some(COMMANDER) => Ok(Some(deployment)),
-        Command::Post { deployment, entry } if entry.kind == EntryKind::Postmortem => Ok(Some(deployment)),
-        Command::Callout { deployment, .. } | Command::CalloutList { deployment } | Command::ToolboxRead { deployment, .. } => Ok(Some(deployment)),
+fn strategist_action_targets<'a>(action: &Action, subject: &'a Subject) -> Result<Option<&'a str>, String> {
+    match action {
+        Action::LegionPing {} => Ok(None),
+        Action::MissionList {} | Action::MissionRead {} | Action::LogRead { .. } | Action::SessionScreen {} | Action::SessionList {} => named_deployment(subject),
+        Action::EntryPost { kind: EntryKind::Message, to, .. } if to.as_deref() == Some(COMMANDER) => named_deployment(subject),
+        Action::EntryPost { kind: EntryKind::Postmortem, .. } => named_deployment(subject),
+        Action::CalloutAdd { .. } | Action::CalloutList {} | Action::ToolboxRead { .. } => named_deployment(subject),
         _ => Err(STRATEGIST_REFUSAL.into()),
     }
+}
+
+/// A session acts in the deployment its action names, and must name one.
+fn named_deployment(subject: &Subject) -> Result<Option<&str>, String> {
+    subject.deployment.as_deref().map(Some).ok_or_else(|| "say which deployment".to_string())
 }
 
 const OPERATOR_ENTRY_KINDS: &[EntryKind] = &[
@@ -70,82 +72,74 @@ fn allowed_to_add(kind: EntryKind) -> AllowedTo {
     }
 }
 
-/// The deployment a session's command acts in (None when it acts in none), or why
-/// its role can't send it.
-pub fn run_a_session_command_targets(role: Role, command: &Command) -> Result<Option<&str>, String> {
+/// The deployment a session's action acts in (None when it acts in none), or
+/// why its role can't take it.
+pub fn session_action_targets<'a>(role: Role, action: &Action, subject: &'a Subject) -> Result<Option<&'a str>, String> {
     if role == Role::Strategist {
-        return strategist_command_targets(command);
+        return strategist_action_targets(action, subject);
     }
     let is_commander = role == Role::Commander;
-    match command {
-        Command::Ping => Ok(None),
-        Command::MissionList { deployment } | Command::MissionRead { deployment, .. } | Command::Log { deployment, .. } => Ok(Some(deployment)),
-        Command::SessionList { deployment } => deployment.as_deref().map(Some).ok_or_else(|| "say which deployment".to_string()),
-        Command::Post { deployment, entry } if can_add_entry(role, entry.kind) => Ok(Some(deployment)),
-        Command::ToolShare { deployment, .. }
-        | Command::PartFinish { deployment, .. }
-        | Command::Callout { deployment, .. }
-        | Command::CalloutList { deployment }
-        | Command::ToolboxRead { deployment, .. } => Ok(Some(deployment)),
-        Command::Post { entry, .. } => Err(refusal(allowed_to_add(entry.kind), &format!("add {} entries", entry.kind.as_str()))),
-        Command::SessionStart { deployment, .. }
-        | Command::SessionStop { deployment, .. }
-        | Command::Screen { deployment, .. }
-        | Command::MissionFinish { deployment, .. }
-        | Command::MissionMarkDone { deployment, .. }
-        | Command::MissionSplit { deployment, .. }
-            if is_commander =>
-        {
-            Ok(Some(deployment))
+    match action {
+        Action::LegionPing {} => Ok(None),
+        Action::MissionList {} | Action::MissionRead {} | Action::LogRead { .. } | Action::SessionList {} => named_deployment(subject),
+        Action::EntryPost { kind, .. } if can_add_entry(role, *kind) => named_deployment(subject),
+        Action::ToolShare { .. } | Action::PartFinish { .. } | Action::CalloutAdd { .. } | Action::CalloutList {} | Action::ToolboxRead { .. } => named_deployment(subject),
+        Action::EntryPost { kind, .. } => Err(refusal(allowed_to_add(*kind), &format!("add {} entries", kind.as_str()))),
+        Action::SessionStart { .. } | Action::SessionStop {} | Action::SessionScreen {} | Action::MissionFinish {} | Action::MissionDone { .. } | Action::MissionSplit { .. } if is_commander => {
+            named_deployment(subject)
         }
-        Command::SessionStart { .. } | Command::SessionStop { .. } | Command::Screen { .. } | Command::MissionFinish { .. } | Command::MissionMarkDone { .. } | Command::MissionSplit { .. } => {
+        Action::SessionStart { .. } | Action::SessionStop {} | Action::SessionScreen {} | Action::MissionFinish {} | Action::MissionDone { .. } | Action::MissionSplit { .. } => {
             Err(refusal(AllowedTo::CommanderAndHuman, "start, stop or watch sessions, or finish or split missions"))
         }
-        Command::MissionAdd { .. } => Err("only the admin creates missions; suggest one with the suggest tool".into()),
-        Command::Key { .. } | Command::Input { .. } => Err(refusal(AllowedTo::HumanOnly, "type into a session")),
-        Command::FolderAdd { .. }
-        | Command::FolderList
-        | Command::FolderRemove { .. }
-        | Command::FolderRead { .. }
-        | Command::OperatorAdd { .. }
-        | Command::OperatorRemove { .. }
-        | Command::PipelineAdd { .. }
-        | Command::SettingsSet { .. }
-        | Command::OperatorSet { .. }
-        | Command::PipelineRemove { .. }
-        | Command::OperatorDefine { .. }
-        | Command::PipelineWrite { .. }
-        | Command::DeploymentStart { .. }
-        | Command::DeploymentList { .. }
-        | Command::DeploymentClose { .. }
-        | Command::DeploymentRename { .. }
-        | Command::DeploymentRepipe { .. }
-        | Command::DeploymentReopen { .. }
-        | Command::DeploymentDelete { .. } => Err(refusal(AllowedTo::HumanOnly, "change folders, operators or pipelines, or start, list or close deployments")),
-        Command::Watch => Err(refusal(AllowedTo::HumanOnly, "watch everything")),
-        Command::ChannelDeployments { deployment } | Command::ChannelDescribe { deployment, .. } | Command::ChannelSend { deployment, .. } if is_commander => {
-            Ok(Some(deployment))
-        }
-        Command::ChannelDeployments { .. } | Command::ChannelDescribe { .. } | Command::ChannelSend { .. } => {
+        Action::MissionAdd { .. } => Err("only the admin creates missions; suggest one with the suggest tool".into()),
+        Action::SessionKey { .. } | Action::SessionInput { .. } => Err(refusal(AllowedTo::HumanOnly, "type into a session")),
+        Action::SessionReport { .. } => Err("a session reports what it's doing through its add-on, not as an action".into()),
+        Action::FolderAdd {}
+        | Action::FolderList {}
+        | Action::FolderRemove {}
+        | Action::FolderRead {}
+        | Action::OperatorAdd { .. }
+        | Action::OperatorRemove { .. }
+        | Action::PipelineAdd { .. }
+        | Action::SettingsSet { .. }
+        | Action::OperatorSet { .. }
+        | Action::PipelineRemove { .. }
+        | Action::OperatorDefine { .. }
+        | Action::PipelineEdit { .. }
+        | Action::DeploymentStart { .. }
+        | Action::DeploymentList {}
+        | Action::DeploymentClose {}
+        | Action::DeploymentRename { .. }
+        | Action::DeploymentRepipe { .. }
+        | Action::DeploymentReopen {}
+        | Action::DeploymentDelete {} => Err(refusal(AllowedTo::HumanOnly, "change folders, operators or pipelines, or start, list or close deployments")),
+        Action::HooksTrust {} | Action::HooksStatus {} => Err(refusal(AllowedTo::HumanOnly, "trust or look at hooks")),
+        Action::EventsWatch {} => Err(refusal(AllowedTo::HumanOnly, "watch everything")),
+        Action::ChannelDeployments {} | Action::ChannelDescribe { .. } | Action::ChannelSend { .. } if is_commander => named_deployment(subject),
+        Action::ChannelDeployments {} | Action::ChannelDescribe { .. } | Action::ChannelSend { .. } => {
             Err(refusal(AllowedTo::CommanderAndHuman, "message other teams over channels"))
         }
-        Command::ChannelOpen { .. }
-        | Command::ChannelClose
-        | Command::ChannelSubscribe { .. }
-        | Command::ChannelUnsubscribe { .. }
-        | Command::ChannelStatus
-        | Command::ChannelLog { .. }
-        | Command::ChannelSwitch { .. } => {
-            Err(refusal(AllowedTo::HumanOnly, "open, close or subscribe to channels, or set their permissions"))
-        }
+        Action::ChannelOpen { .. }
+        | Action::ChannelClose {}
+        | Action::ChannelSubscribe { .. }
+        | Action::ChannelUnsubscribe { .. }
+        | Action::ChannelStatus {}
+        | Action::ChannelLog { .. }
+        | Action::ChannelSwitch { .. } => Err(refusal(AllowedTo::HumanOnly, "open, close or subscribe to channels, or set their permissions")),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use legion_proto::{role_of_position, LogFilter, NewEntry};
+    use legion_proto::{command_actions::action_from_command, role_of_position, Command, LogFilter, NewEntry};
 
     use super::*;
+
+    /// The deployment a session sending `command` would act in.
+    fn targets(role: Role, command: &Command) -> Result<Option<String>, String> {
+        let (action, subject) = action_from_command(command.clone());
+        session_action_targets(role, &action, &subject).map(|target| target.map(str::to_string))
+    }
 
     fn post(kind: EntryKind) -> Command {
         Command::Post { deployment: "r".into(), entry: NewEntry { kind, mission: None, to: None, text: String::new(), answers: None } }
@@ -169,9 +163,9 @@ mod tests {
     #[test]
     fn the_strategist_reads_watches_and_messages_only_the_commander() {
         let screen = Command::Screen { deployment: "r".into(), position: "builder".into() };
-        assert_eq!(run_a_session_command_targets(Role::Strategist, &screen), Ok(Some("r")));
-        assert_eq!(run_a_session_command_targets(Role::Strategist, &message_to("commander")), Ok(Some("r")));
-        assert!(run_a_session_command_targets(Role::Strategist, &message_to("builder")).is_err());
+        assert_eq!(targets(Role::Strategist, &screen), Ok(Some("r".to_string())));
+        assert_eq!(targets(Role::Strategist, &message_to("commander")), Ok(Some("r".to_string())));
+        assert!(targets(Role::Strategist, &message_to("builder")).is_err());
     }
 
     #[test]
@@ -179,58 +173,58 @@ mod tests {
         let stop = Command::SessionStop { deployment: "r".into(), position: "builder".into() };
         let finish = Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() };
         for command in [start(), stop, finish, post(EntryKind::Note), post(EntryKind::Handoff)] {
-            assert!(run_a_session_command_targets(Role::Strategist, &command).unwrap_err().contains("only suggests"));
+            assert!(targets(Role::Strategist, &command).unwrap_err().contains("only suggests"));
         }
     }
 
     #[test]
     fn only_the_commander_marks_a_mission_done() {
         let mark_done = Command::MissionMarkDone { deployment: "r".into(), mission: "BNCD7Q".into(), why: "w".into() };
-        assert_eq!(run_a_session_command_targets(Role::Commander, &mark_done), Ok(Some("r")));
-        assert!(run_a_session_command_targets(Role::Operator, &mark_done).is_err());
-        assert!(run_a_session_command_targets(Role::Strategist, &mark_done).unwrap_err().contains("only suggests"));
+        assert_eq!(targets(Role::Commander, &mark_done), Ok(Some("r".to_string())));
+        assert!(targets(Role::Operator, &mark_done).is_err());
+        assert!(targets(Role::Strategist, &mark_done).unwrap_err().contains("only suggests"));
     }
 
     #[test]
     fn ping_targets_no_deployment() {
-        assert_eq!(run_a_session_command_targets(Role::Operator, &Command::Ping), Ok(None));
+        assert_eq!(targets(Role::Operator, &Command::Ping), Ok(None));
     }
 
     #[test]
     fn operators_read_and_report_in_their_deployment() {
         let read = Command::Log { deployment: "r".into(), filter: LogFilter::default() };
-        assert_eq!(run_a_session_command_targets(Role::Operator, &read), Ok(Some("r")));
+        assert_eq!(targets(Role::Operator, &read), Ok(Some("r".to_string())));
         for kind in OPERATOR_ENTRY_KINDS {
-            assert_eq!(run_a_session_command_targets(Role::Operator, &post(*kind)), Ok(Some("r")), "{kind:?}");
+            assert_eq!(targets(Role::Operator, &post(*kind)), Ok(Some("r".to_string())), "{kind:?}");
         }
     }
 
     #[test]
     fn operators_cant_add_commander_entries() {
         for kind in COMMANDER_ONLY_ENTRY_KINDS {
-            assert!(run_a_session_command_targets(Role::Operator, &post(*kind)).is_err(), "{kind:?}");
+            assert!(targets(Role::Operator, &post(*kind)).is_err(), "{kind:?}");
         }
     }
 
     #[test]
     fn commander_adds_its_own_entries() {
         for kind in COMMANDER_ONLY_ENTRY_KINDS {
-            assert_eq!(run_a_session_command_targets(Role::Commander, &post(*kind)), Ok(Some("r")), "{kind:?}");
+            assert_eq!(targets(Role::Commander, &post(*kind)), Ok(Some("r".to_string())), "{kind:?}");
         }
     }
 
     #[test]
     fn nobody_in_a_session_writes_legions_own_entries() {
         for role in [Role::Commander, Role::Operator] {
-            assert!(run_a_session_command_targets(role, &post(EntryKind::SessionStarted)).is_err());
-            assert!(run_a_session_command_targets(role, &post(EntryKind::Finished)).is_err());
+            assert!(targets(role, &post(EntryKind::SessionStarted)).is_err());
+            assert!(targets(role, &post(EntryKind::Finished)).is_err());
         }
     }
 
     #[test]
     fn only_the_commander_starts_sessions() {
-        assert_eq!(run_a_session_command_targets(Role::Commander, &start()), Ok(Some("r")));
-        assert!(run_a_session_command_targets(Role::Operator, &start()).is_err());
+        assert_eq!(targets(Role::Commander, &start()), Ok(Some("r".to_string())));
+        assert!(targets(Role::Operator, &start()).is_err());
     }
 
     #[test]
@@ -238,29 +232,45 @@ mod tests {
         let mission = Command::MissionAdd { deployment: "r".into(), title: "t".into(), body: "b".into() };
         let deployment = Command::DeploymentStart { folder: "f".into(), pipeline: "p".into(), name: None };
         for role in [Role::Commander, Role::Operator] {
-            assert!(run_a_session_command_targets(role, &mission).is_err());
-            assert!(run_a_session_command_targets(role, &deployment).is_err());
+            assert!(targets(role, &mission).is_err());
+            assert!(targets(role, &deployment).is_err());
         }
     }
 
     #[test]
     fn refusals_name_who_can() {
         let close = Command::DeploymentClose { deployment: "r".into() };
-        assert!(run_a_session_command_targets(Role::Operator, &close).unwrap_err().ends_with("that's for the admin"));
-        let postmortem = run_a_session_command_targets(Role::Operator, &post(EntryKind::Postmortem)).unwrap_err();
+        assert!(targets(Role::Operator, &close).unwrap_err().ends_with("that's for the admin"));
+        let postmortem = targets(Role::Operator, &post(EntryKind::Postmortem)).unwrap_err();
         assert!(postmortem.ends_with("the commander or the admin"));
-        let legion_entry = run_a_session_command_targets(Role::Commander, &post(EntryKind::Finished)).unwrap_err();
+        let legion_entry = targets(Role::Commander, &post(EntryKind::Finished)).unwrap_err();
         assert!(legion_entry.ends_with("that's for the admin"));
     }
 
     #[test]
     fn no_session_types_into_another() {
         let input = Command::Input { deployment: "r".into(), position: "builder".into(), text: "y".into() };
-        assert!(run_a_session_command_targets(Role::Commander, &input).is_err());
+        assert!(targets(Role::Commander, &input).is_err());
+    }
+
+    #[test]
+    fn hooks_and_reports_are_not_a_sessions_to_send() {
+        let subject = Subject { deployment: Some("r".into()), ..Subject::default() };
+        for role in [Role::Commander, Role::Operator, Role::Strategist] {
+            assert!(session_action_targets(role, &Action::HooksTrust {}, &subject).is_err());
+            assert!(session_action_targets(role, &Action::HooksStatus {}, &subject).is_err());
+        }
+    }
+
+    #[test]
+    fn an_action_with_no_deployment_in_its_subject_is_refused() {
+        let unnamed = Subject::default();
+        assert!(session_action_targets(Role::Operator, &Action::MissionList {}, &unnamed).unwrap_err().contains("say which deployment"));
+        assert!(session_action_targets(Role::Strategist, &Action::CalloutList {}, &unnamed).unwrap_err().contains("say which deployment"));
     }
 
     #[test]
     fn session_list_needs_a_deployment() {
-        assert!(run_a_session_command_targets(Role::Operator, &Command::SessionList { deployment: None }).is_err());
+        assert!(targets(Role::Operator, &Command::SessionList { deployment: None }).is_err());
     }
 }

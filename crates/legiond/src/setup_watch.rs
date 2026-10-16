@@ -11,7 +11,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use legion_proto::Event;
+use legion_proto::{EventBody, Subject};
 
 use crate::{daemon::Daemon, setup::setup_folder};
 
@@ -56,8 +56,8 @@ impl Daemon {
             (folder, marks)
         }).collect();
         changed_setups(last, &now).into_iter().for_each(|folder| {
-            // No one watching is fine.
-            let _ = self.events.send(Event::SetupChanged { folder: folder.to_string_lossy().into_owned() });
+            let subject = Subject { folder: Some(folder.to_string_lossy().into_owned()), ..Subject::default() };
+            self.events.send(EventBody::SetupChanged {}, subject);
         });
         now
     }

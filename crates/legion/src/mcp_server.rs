@@ -4,7 +4,7 @@
 
 use legion_proto::{
     tools::{command_for_tool_call, tool_listing, tools_for_position},
-    ENV_POSITION, ENV_DEPLOYMENT, NAME,
+    Via, ENV_POSITION, ENV_DEPLOYMENT, NAME,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -94,7 +94,7 @@ pub async fn serve_tools() -> Result<(), String> {
     let deployment = std::env::var(ENV_DEPLOYMENT).map_err(|_| format!("{NAME} mcp runs inside a session legiond started ({ENV_DEPLOYMENT} isn't set)"))?;
     let position = std::env::var(ENV_POSITION).map_err(|_| format!("{ENV_POSITION} isn't set"))?;
     // Dials on the first call, so Claude can start before legiond is up.
-    let client = Client::from_environment()?;
+    let client = Client::from_environment()?.via(Via::Mcp);
     serve_over(BufReader::new(tokio::io::stdin()), tokio::io::stdout(), client, &deployment, &position).await
 }
 

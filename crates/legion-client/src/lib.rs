@@ -1,13 +1,14 @@
 //! Talking to legiond over its WebSocket: shared by the legion command
-//! and the app.
+//! and the app. Each call goes out as an action envelope and comes back as
+//! its result.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{path::PathBuf, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use legion_proto::{Caller, Command, Outcome, Reply, Request, ServerMessage, ENV_POSITION, ENV_DEPLOYMENT, ENV_SOCKET, NAME};
+use legion_proto::{
+    command_actions::{action_from_command, event_from_envelope},
+    Action, ActionResult, Actor, Body, Caller, Command, Envelope, Outcome, Reply, ServerMessage, Subject, Via, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET, NAME,
+};
 use tokio::{net::UnixStream, time::timeout};
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
@@ -19,8 +20,8 @@ pub struct Client {
     /// None until the first call, and again after a connection is dropped
     /// or given up on; the next call dials a fresh one.
     websocket: Option<WebSocketStream<UnixStream>>,
-    caller: Option<Caller>,
-    requests_sent: u64,
+    /// Who its actions are from: the admin or a session, and how they're sent.
+    actor: Actor,
 }
 
 /// Why one try at a call failed.
@@ -45,18 +46,17 @@ fn socket_path_from_environment() -> Result<PathBuf, String> {
     }
 }
 
-/// Unique across connections and processes: legiond tells a repeat of a call from a new call by it.
-fn call_key(call_number: u64) -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
-    format!("{}-{nanos}-{call_number}", std::process::id())
-}
-
 fn didnt_answer(reason: &str) -> String {
     format!("Legion didn't answer: {reason}")
 }
 
+/// The result is this action's, or legiond couldn't tell which action it answers.
+fn answers(result: &ActionResult, action_envelope: &Envelope) -> bool {
+    result.reply_to.is_none_or(|reply_to| reply_to == action_envelope.id)
+}
+
 impl Client {
-    /// A client that dials when it first has something to say.
+    /// A client that dials when it first has something to say, from the command line.
     pub fn at(socket_path: PathBuf) -> Client {
         Client::at_as(socket_path, caller_from_environment())
     }
@@ -64,7 +64,12 @@ impl Client {
     /// Like `at`, but speaking as `caller` whatever the environment says:
     /// for a process that talks to more than one legiond at once.
     pub fn at_as(socket_path: PathBuf, caller: Option<Caller>) -> Client {
-        Client { socket_path, websocket: None, caller, requests_sent: 0 }
+        Client { socket_path, websocket: None, actor: Actor::from_caller(caller, Via::Cli) }
+    }
+
+    /// The same client, saying its actions come through `via`.
+    pub fn via(self, via: Via) -> Client {
+        Client { actor: Actor { via: Some(via), ..self.actor }, ..self }
     }
 
     pub fn from_environment() -> Result<Client, String> {
@@ -90,23 +95,35 @@ impl Client {
         Ok(self.websocket.as_mut().expect("just dialled"))
     }
 
+    fn envelope_for(&self, action: Action, subject: Subject) -> Envelope {
+        Envelope::new(self.actor.clone(), subject, Body::Action(action))
+    }
+
     /// Asks once and waits as long as it takes: for the command line, which a person can stop.
     pub async fn ask(&mut self, command: Command) -> Result<Reply, String> {
-        self.try_ask(command, None).await.map_err(|failure| match failure {
+        let (action, subject) = action_from_command(command);
+        self.ask_action(action, subject).await
+    }
+
+    /// Like `ask`, for an action and what it's about.
+    pub async fn ask_action(&mut self, action: Action, subject: Subject) -> Result<Reply, String> {
+        let envelope = self.envelope_for(action, subject);
+        self.try_ask(&envelope).await.map_err(|failure| match failure {
             Failure::Dropped(reason) | Failure::Refused(reason) => reason,
         })
     }
 
     /// Always ends within `limit`, with an answer or an error. A dropped
-    /// connection is retried once on a fresh one, under the same key so
+    /// connection is retried once on a fresh one with the same envelope, so
     /// legiond doesn't run the call twice; a call that took too long isn't
     /// retried, and its connection is dropped so its late answer can't be
     /// read as a later call's.
     pub async fn ask_within(&mut self, command: Command, limit: Duration) -> Result<Reply, String> {
-        let key = call_key(self.requests_sent + 1);
+        let (action, subject) = action_from_command(command);
+        let envelope = self.envelope_for(action, subject);
         let tries = async {
-            match self.try_ask(command.clone(), Some(key.clone())).await {
-                Err(Failure::Dropped(_)) => self.try_ask(command, Some(key)).await,
+            match self.try_ask(&envelope).await {
+                Err(Failure::Dropped(_)) => self.try_ask(&envelope).await,
                 outcome => outcome,
             }
         };
@@ -123,35 +140,31 @@ impl Client {
         }
     }
 
-    async fn try_ask(&mut self, command: Command, key: Option<String>) -> Result<Reply, Failure> {
-        let result = self.send_and_wait(command, key).await;
+    async fn try_ask(&mut self, envelope: &Envelope) -> Result<Reply, Failure> {
+        let result = self.send_and_wait(envelope).await;
         if matches!(result, Err(Failure::Dropped(_))) {
             self.websocket = None;
         }
         result
     }
 
-    async fn send_and_wait(&mut self, command: Command, key: Option<String>) -> Result<Reply, Failure> {
-        self.requests_sent += 1;
-        let request_id = self.requests_sent.to_string();
-        let request = Request { id: request_id.clone(), from: self.caller.clone(), key, command };
-        let text = serde_json::to_string(&request).map_err(|error| Failure::Refused(error.to_string()))?;
+    async fn send_and_wait(&mut self, envelope: &Envelope) -> Result<Reply, Failure> {
+        let text = serde_json::to_string(envelope).map_err(|error| Failure::Refused(error.to_string()))?;
         let websocket = self.dial().await.map_err(Failure::Dropped)?;
         websocket.send(Message::Text(text.into())).await.map_err(|error| Failure::Dropped(error.to_string()))?;
         loop {
-            let ServerMessage::Reply { id, outcome } = self.next_message().await.map_err(Failure::Dropped)? else { continue };
-            let is_our_reply = id == request_id || id.is_empty();
-            if !is_our_reply {
+            let Body::Result(result) = self.next_envelope().await.map_err(Failure::Dropped)?.body else { continue };
+            if !answers(&result, envelope) {
                 continue;
             }
-            return match outcome {
+            return match result.outcome {
                 Outcome::Ok(reply) => Ok(reply),
                 Outcome::Error(error) => Err(Failure::Refused(error)),
             };
         }
     }
 
-    pub async fn next_message(&mut self) -> Result<ServerMessage, String> {
+    pub async fn next_envelope(&mut self) -> Result<Envelope, String> {
         let closed = || format!("{NAME}d closed the connection");
         loop {
             let message = self
@@ -167,11 +180,28 @@ impl Client {
             }
         }
     }
+
+    /// The next result or event, as today's message, for callers not yet on
+    /// envelopes. Events today's messages can't say are skipped.
+    pub async fn next_message(&mut self) -> Result<ServerMessage, String> {
+        loop {
+            let envelope = self.next_envelope().await?;
+            let message = match envelope.body {
+                Body::Result(ActionResult { reply_to, outcome, .. }) => Some(ServerMessage::Reply { id: reply_to.map(|id| id.to_string()).unwrap_or_default(), outcome }),
+                Body::Event(_) => event_from_envelope(envelope).map(|event| ServerMessage::Event { event }),
+                Body::Action(_) => None,
+            };
+            if let Some(message) = message {
+                return Ok(message);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use tokio::{net::UnixListener, sync::mpsc};
+    use ulid::Ulid;
 
     use super::*;
 
@@ -189,7 +219,7 @@ mod tests {
 
     struct FakeLegiond {
         socket_path: PathBuf,
-        keys_seen: mpsc::UnboundedReceiver<Option<String>>,
+        envelopes_seen: mpsc::UnboundedReceiver<Envelope>,
     }
 
     impl Drop for FakeLegiond {
@@ -202,7 +232,7 @@ mod tests {
         Reply::Pong { version: "test".into() }
     }
 
-    async fn read_request(websocket: &mut WebSocketStream<UnixStream>) -> Request {
+    async fn read_envelope(websocket: &mut WebSocketStream<UnixStream>) -> Envelope {
         loop {
             if let Message::Text(text) = websocket.next().await.unwrap().unwrap() {
                 return serde_json::from_str(&text).unwrap();
@@ -210,15 +240,16 @@ mod tests {
         }
     }
 
-    async fn behave(stream: UnixStream, behaviour: Behaviour, keys_seen: mpsc::UnboundedSender<Option<String>>) {
+    async fn behave(stream: UnixStream, behaviour: Behaviour, envelopes_seen: mpsc::UnboundedSender<Envelope>) {
         let mut websocket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        let request = read_request(&mut websocket).await;
-        keys_seen.send(request.key.clone()).unwrap();
+        let envelope = read_envelope(&mut websocket).await;
+        envelopes_seen.send(envelope.clone()).unwrap();
         match behaviour {
             Behaviour::Silent => std::future::pending::<()>().await,
             Behaviour::Drop => drop(websocket),
             Behaviour::Answer => {
-                let reply = ServerMessage::Reply { id: request.id, outcome: Outcome::Ok(pong()) };
+                let result = ActionResult { name: envelope.body.name(), reply_to: Some(envelope.id), outcome: Outcome::Ok(pong()) };
+                let reply = Envelope::new(Actor::legion("fake"), Subject::default(), Body::Result(result));
                 websocket.send(Message::Text(serde_json::to_string(&reply).unwrap().into())).await.unwrap();
                 std::future::pending::<()>().await
             }
@@ -230,15 +261,15 @@ mod tests {
         let socket_path = PathBuf::from(format!("/tmp/lgc-{name}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket_path);
         let listener = UnixListener::bind(&socket_path).unwrap();
-        let (keys_sender, keys_seen) = mpsc::unbounded_channel();
+        let (seen_sender, envelopes_seen) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             for connection in 0.. {
                 let (stream, _) = listener.accept().await.unwrap();
                 let behaviour = behaviours.get(connection).copied().unwrap_or(Behaviour::Answer);
-                tokio::spawn(behave(stream, behaviour, keys_sender.clone()));
+                tokio::spawn(behave(stream, behaviour, seen_sender.clone()));
             }
         });
-        FakeLegiond { socket_path, keys_seen }
+        FakeLegiond { socket_path, envelopes_seen }
     }
 
     #[tokio::test]
@@ -259,13 +290,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dropped_connection_is_retried_once_with_the_same_key() {
+    async fn a_dropped_connection_is_retried_once_with_the_same_id() {
         let mut legiond = fake_legiond("dropped-once", vec![Behaviour::Drop]);
         let mut client = Client::at(legiond.socket_path.clone());
         assert!(matches!(client.ask_within(Command::Ping, TEST_LIMIT).await, Ok(Reply::Pong { .. })));
-        let (first, second) = (legiond.keys_seen.recv().await.unwrap(), legiond.keys_seen.recv().await.unwrap());
-        assert!(first.is_some());
-        assert_eq!(first, second);
+        let (first, second) = (legiond.envelopes_seen.recv().await.unwrap(), legiond.envelopes_seen.recv().await.unwrap());
+        assert_eq!(first.id, second.id);
     }
 
     #[tokio::test]
@@ -281,5 +311,26 @@ mod tests {
         let mut client = Client::at(PathBuf::from("/tmp/lgc-nothing-here.sock"));
         let error = client.ask_within(Command::Ping, TEST_LIMIT).await.unwrap_err();
         assert!(error.starts_with("Legion didn't answer: can't reach"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_command_goes_out_as_its_action_from_whoever_the_client_is() {
+        let mut legiond = fake_legiond("as-action", vec![]);
+        let caller = Caller { deployment: "d_4f2".into(), position: "builder".into() };
+        let mut client = Client::at_as(legiond.socket_path.clone(), Some(caller.clone())).via(Via::Mcp);
+        client.ask(Command::MissionList { deployment: "d_4f2".into() }).await.unwrap();
+        let sent = legiond.envelopes_seen.recv().await.unwrap();
+        assert!(matches!(sent.body, Body::Action(Action::MissionList {})));
+        assert_eq!(sent.subject.deployment.as_deref(), Some("d_4f2"));
+        assert_eq!((sent.actor.caller(), sent.actor.via), (Some(caller), Some(Via::Mcp)));
+    }
+
+    #[test]
+    fn a_result_answers_its_own_action_or_one_legiond_couldnt_read() {
+        let action = Envelope::new(Actor::from_caller(None, Via::Cli), Subject::default(), Body::Action(Action::LegionPing {}));
+        let result = |reply_to| ActionResult { name: "legion.ping".into(), reply_to, outcome: Outcome::Ok(pong()) };
+        assert!(answers(&result(Some(action.id)), &action));
+        assert!(answers(&result(None), &action));
+        assert!(!answers(&result(Some(Ulid::new())), &action));
     }
 }

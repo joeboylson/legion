@@ -16,7 +16,7 @@ use axum::{
 };
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
-use crate::{constants::WEBSOCKET_ROUTE, daemon::Daemon, server::upgrade_to_websocket};
+use crate::{constants::WEBSOCKET_ROUTE, daemon::Daemon, server::upgrade_web_websocket};
 
 pub const WEB_HOST: [u8; 4] = [127, 0, 0, 1];
 const LOCAL_HOST_NAMES: &[&str] = &["127.0.0.1", "localhost"];
@@ -52,7 +52,7 @@ async fn refuse_other_sites(State(port): State<u16>, request: Request, next: Nex
 pub fn web_router(daemon: Arc<Daemon>, app_folder: &Path, port: u16) -> Router {
     let pages = ServeDir::new(app_folder);
     Router::new()
-        .route(WEBSOCKET_ROUTE, get(upgrade_to_websocket))
+        .route(WEBSOCKET_ROUTE, get(upgrade_web_websocket))
         .with_state(daemon)
         .fallback_service(pages)
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static(NO_CACHE)))

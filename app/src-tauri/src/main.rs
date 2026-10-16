@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use legion_client::Client;
-use legion_proto::{Command, Event, Reply, ServerMessage};
+use legion_proto::{Command, Event, Reply, ServerMessage, Via};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
@@ -87,7 +87,7 @@ fn save_snapshot(page: String, layout: String) -> Result<(), String> {
 async fn legion_request(command: Command, connection: tauri::State<'_, RequestConnection>) -> Result<Reply, String> {
     let mut held = connection.0.lock().await;
     if held.is_none() {
-        *held = Some(Client::connect().await?);
+        *held = Some(Client::connect().await?.via(Via::App));
     }
     let client = held.as_mut().ok_or("not connected to legiond")?;
     let outcome = client.ask(command).await;
@@ -103,7 +103,7 @@ async fn legion_request(command: Command, connection: tauri::State<'_, RequestCo
 async fn stream_events(app: AppHandle) {
     loop {
         let watched = async {
-            let mut client = Client::connect().await?;
+            let mut client = Client::connect().await?.via(Via::App);
             client.ask(Command::Watch).await?;
             app.emit(CONNECTION_CHANNEL, true).map_err(|error| error.to_string())?;
             loop {

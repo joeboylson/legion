@@ -13,3 +13,4 @@ tokio-tungstenite = "0.28"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync"] }
+ulid = "=1.1.3"
