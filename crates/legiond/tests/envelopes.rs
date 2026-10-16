@@ -175,9 +175,10 @@ async fn a_mission_dropped_in_a_folder_comes_in_through_the_door() {
     let mut watcher = watch(&legion.socket).await;
     std::fs::write(inbox.join("new.md"), format!("# {DROPPED_TITLE}\nSay echo.")).unwrap();
 
+    let add = first_envelope(&mut watcher, |envelope| matches!(&envelope.body, Body::Action(Action::MissionAdd { title, .. }) if title == DROPPED_TITLE)).await;
+    assert_eq!((add.actor.kind, add.actor.via.clone()), (ActorKind::Admin, Some(Via::Control("folder".into()))));
     let added = first_envelope(&mut watcher, |envelope| matches!(&envelope.body, Body::Event(EventBody::EntryAdded { entry }) if entry.kind == EntryKind::MissionAdded && entry.text == DROPPED_TITLE)).await;
-    // Only the door gives an entry a cause: an adapter adding the mission itself couldn't.
-    assert!(added.cause.is_some(), "{added:?}");
+    assert_eq!(added.cause, Some(add.id), "the mission was added through the door");
     // Filed away just after it's added.
     common::wait_for(|| inbox.join("taken/new.md").exists().then_some(()));
 }
