@@ -19,11 +19,8 @@ fn reply_of(result: Envelope) -> Result<Reply, String> {
 
 impl Daemon {
     /// Takes an action no client waits on: Legion's own, or one it brings in
-    /// for a session's harness or a control adapter. With no one to answer,
-    /// watchers are told of the action itself, so the events it leads to
-    /// have a cause they can see.
+    /// for a session's harness or a control adapter.
     pub fn act_unwaited(self: &Arc<Self>, envelope: Envelope) -> Result<Reply, String> {
-        self.events.send_envelope(envelope.clone());
         reply_of(self.act(envelope))
     }
 

@@ -85,6 +85,33 @@ pub async fn first_envelope<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut W
     tokio::time::timeout(ENVELOPE_WAIT_LIMIT, found).await.expect("the envelope never came")
 }
 
+/// The action `wanted` picks, and the `entry.added` event it led to. Watchers
+/// hear of an action once it has gone through, so its entry may come first.
+pub async fn action_and_its_entry<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut WebSocketStream<S>, wanted: impl Fn(&Envelope) -> bool) -> (Envelope, Envelope) {
+    let found = async {
+        let mut seen_before = Vec::new();
+        let action = loop {
+            let envelope = next_envelope(websocket).await;
+            if wanted(&envelope) {
+                break envelope;
+            }
+            seen_before.push(envelope);
+        };
+        let added_before = seen_before.into_iter().find(|envelope| is_entry_added_by(envelope, action.id));
+        let added = match added_before {
+            Some(added) => added,
+            None => loop {
+                let envelope = next_envelope(websocket).await;
+                if is_entry_added_by(&envelope, action.id) {
+                    break envelope;
+                }
+            },
+        };
+        (action, added)
+    };
+    tokio::time::timeout(ENVELOPE_WAIT_LIMIT, found).await.expect("the action or its entry never came")
+}
+
 /// An `entry.post` action Legion took on its own whose text has `text_part`.
 pub fn is_legion_post_with(envelope: &Envelope, text_part: &str) -> bool {
     let is_legions = envelope.actor.kind == legion_proto::ActorKind::Legion;

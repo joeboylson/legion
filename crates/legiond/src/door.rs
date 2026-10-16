@@ -2,7 +2,9 @@
 //! leaves a result tied to it by `reply_to`. Hooks and the action record go
 //! here, so nothing gets around them. An action that changes something is
 //! written to the record once it has run, with its result straight after;
-//! a read and its result are left out.
+//! a read and its result are left out. Watchers hear of an action that
+//! went through, whoever took it, so the events it led to have a cause
+//! they can see.
 
 use std::sync::Arc;
 
@@ -44,8 +46,12 @@ impl Daemon {
             Body::Action(action) => self.take_action(&actor, &subject, action, Cause(id)),
             other => Err(format!("legiond takes actions, not {}s", other.type_name())),
         };
+        let has_gone_through = outcome.is_ok();
         let result = self.result_of(name, Some(id), subject, outcome);
         if let Some(action) = recorded_action {
+            if has_gone_through {
+                self.events.send_envelope(action.clone());
+            }
             self.events.record(action);
             self.events.record(result.clone());
         }

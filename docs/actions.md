@@ -111,8 +111,12 @@ What Legion does on its own (check-ins, stalled-work notices, restarts,
 handover requests, channel arrivals …) is an action too, from
 `actor.kind: "legion"` with no `via`: an entry it writes is an `entry.post`,
 and a session it starts again is a `session.start` with the first prompt it
-gives. Watchers are sent these actions as well, since no one waits on their
-results.
+gives.
+
+Watchers are sent every action that changes something once it has gone
+through, whoever took it, so the events it led to have a cause they can
+see. They hear of it after those events. An action that was refused or
+failed, and a read, isn't sent; the one who asked gets its result.
 
 Every `entry.added` names the action it came from as its `cause`: an
 `entry.post`, or the action that wrote it along the way (`mission.add` for

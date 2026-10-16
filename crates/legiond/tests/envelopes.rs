@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    envelope_socket::{dial, dial_web, first_envelope, free_port, from_admin, next_envelope, next_result, send, send_text, watch},
+    envelope_socket::{action_and_its_entry, dial, dial_web, free_port, from_admin, next_envelope, next_result, send, send_text, watch},
     ThrowawayLegion, OPERATOR,
 };
 use legion_proto::{Action, ActionResult, Actor, ActorKind, Body, Caller, Entry, EntryKind, Envelope, EventBody, NewEntry, Outcome, Reply, Subject, Via};
@@ -156,10 +156,41 @@ async fn a_mission_dropped_in_a_folder_comes_in_through_the_door() {
     let mut watcher = watch(&legion.socket).await;
     std::fs::write(inbox.join("new.md"), format!("# {DROPPED_TITLE}\nSay echo.")).unwrap();
 
-    let add = first_envelope(&mut watcher, |envelope| matches!(&envelope.body, Body::Action(Action::MissionAdd { title, .. }) if title == DROPPED_TITLE)).await;
+    let (add, added) = action_and_its_entry(&mut watcher, |envelope| matches!(&envelope.body, Body::Action(Action::MissionAdd { title, .. }) if title == DROPPED_TITLE)).await;
     assert_eq!((add.actor.kind, add.actor.via.clone()), (ActorKind::Admin, Some(Via::Control("folder".into()))));
-    let added = first_envelope(&mut watcher, |envelope| matches!(&envelope.body, Body::Event(EventBody::EntryAdded { entry }) if entry.kind == EntryKind::MissionAdded && entry.text == DROPPED_TITLE)).await;
-    assert_eq!(added.cause, Some(add.id), "the mission was added through the door");
+    assert!(matches!(&added.body, Body::Event(EventBody::EntryAdded { entry }) if entry.kind == EntryKind::MissionAdded && entry.text == DROPPED_TITLE), "the mission was added through the door: {added:?}");
     // Filed away just after it's added.
     common::wait_for(|| inbox.join("taken/new.md").exists().then_some(()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watcher_hears_of_an_action_only_once_it_has_gone_through() {
+    let mut legion = ThrowawayLegion::start("watch-actions").await;
+    legion.set_up_folder().await;
+    let deployment = legion.start_deployment_with_a_mission().await;
+    let mut watcher = watch(&legion.socket).await;
+    let mut asker = dial(&legion.socket).await;
+    let refused = from_admin(in_deployment(&deployment).on_mission("NOSUCH"), Action::MissionFinish {});
+    let read = from_admin(in_deployment(&deployment), Action::MissionList {});
+    let went_through = from_admin(in_deployment(&deployment), Action::EntryPost { kind: EntryKind::Note, to: None, text: "heard".into(), answers: None });
+    for action in [&refused, &read, &went_through] {
+        send(&mut asker, action).await;
+        next_result(&mut asker).await;
+    }
+
+    let actions_heard = tokio::time::timeout(QUIET_WAIT, async {
+        let mut heard = Vec::new();
+        loop {
+            let envelope = next_envelope(&mut watcher).await;
+            if matches!(envelope.body, Body::Action(_)) {
+                heard.push(envelope.id);
+            }
+            if heard.contains(&went_through.id) {
+                return heard;
+            }
+        }
+    })
+    .await
+    .expect("the action that went through was never heard of");
+    assert_eq!(actions_heard, [went_through.id], "neither the refused action nor the read");
 }

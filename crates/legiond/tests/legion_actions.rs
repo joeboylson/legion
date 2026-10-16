@@ -5,7 +5,7 @@
 mod common;
 
 use common::{
-    envelope_socket::{dial, first_envelope, from_admin, is_entry_added_by, is_legion_post_with, next_result, send, watch},
+    envelope_socket::{action_and_its_entry, dial, first_envelope, from_admin, is_legion_post_with, next_result, send, watch},
     ThrowawayLegion,
 };
 use legion_proto::{Action, ActorKind, Body, Entry, EntryKind, EventBody, Outcome, Subject, COMMANDER, LEGION};
@@ -23,9 +23,8 @@ async fn a_stalled_work_notice_is_legions_own_action_and_causes_its_entry() {
     let commander = legion.addon_session_of(COMMANDER);
     legion.report_addon_state(&commander, &json!({ "state": "idle", "addon": KNOWN_ADDON_VERSION })).await;
 
-    let notice = first_envelope(&mut watcher, |envelope| is_legion_post_with(envelope, "Work waiting on you")).await;
+    let (notice, added) = action_and_its_entry(&mut watcher, |envelope| is_legion_post_with(envelope, "Work waiting on you")).await;
     assert_eq!(notice.actor.via, None, "Legion's own actions come from no client");
-    let added = first_envelope(&mut watcher, |envelope| is_entry_added_by(envelope, notice.id)).await;
     assert!(matches!(added.body, Body::Event(EventBody::EntryAdded { entry: Entry { kind: EntryKind::Message, ref from, .. } }) if from == LEGION));
 }
 
@@ -38,11 +37,10 @@ async fn restarting_a_commander_that_ended_by_itself_is_legions_own_action() {
 
     legion.end_session_by_itself(COMMANDER);
 
-    let start = first_envelope(&mut watcher, |envelope| envelope.actor.kind == ActorKind::Legion && matches!(&envelope.body, Body::Action(Action::SessionStart { operator, .. }) if operator == COMMANDER)).await;
-    let started = first_envelope(&mut watcher, |envelope| is_entry_added_by(envelope, start.id)).await;
+    let is_commander_start = |envelope: &legion_proto::Envelope| envelope.actor.kind == ActorKind::Legion && matches!(&envelope.body, Body::Action(Action::SessionStart { operator, .. }) if operator == COMMANDER);
+    let (_, started) = action_and_its_entry(&mut watcher, is_commander_start).await;
     assert!(matches!(started.body, Body::Event(EventBody::EntryAdded { entry: Entry { kind: EntryKind::SessionStarted, .. } })), "{started:?}");
-    let note = first_envelope(&mut watcher, |envelope| is_legion_post_with(envelope, "Legion started it again")).await;
-    first_envelope(&mut watcher, |envelope| is_entry_added_by(envelope, note.id)).await;
+    action_and_its_entry(&mut watcher, |envelope| is_legion_post_with(envelope, "Legion started it again")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
