@@ -1,0 +1,24 @@
+[package]
+name = "legion-store-postgres"
+version = "0.1.0"
+edition = "2021"
+description = "Legion's Postgres store adapter: every deployment's missions and logs in one Postgres schema, shared by many stores."
+
+[dependencies]
+futures-executor = "=0.3.31"
+legion-proto = { path = "../../../crates/legion-proto" }
+legion-store = { path = "../../../crates/legion-store" }
+native-tls = "=0.2.14"
+postgres-native-tls = "=0.5.1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio-postgres = "=0.7.15"
+
+[dev-dependencies]
+# Its own throwaway schemas, for the tests under tests/.
+legion-store-postgres = { path = ".", features = ["testing"] }
+legion-store = { path = "../../../crates/legion-store", features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[features]
+# Throwaway schemas on the test database, for this adapter's tests and legiond's.
+testing = []

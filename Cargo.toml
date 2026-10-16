@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["crates/legion-proto", "crates/legion-store", "crates/legion-client", "crates/legiond", "crates/legion", "app/src-tauri", "adapters/control/folder", "adapters/store/sqlite"]
+members = ["crates/legion-proto", "crates/legion-store", "crates/legion-client", "crates/legiond", "crates/legion", "app/src-tauri", "adapters/control/folder", "adapters/store/sqlite", "adapters/store/postgres"]
