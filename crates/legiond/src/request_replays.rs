@@ -22,6 +22,8 @@ const MAX_KEPT_AGE: Duration = Duration::from_secs(15 * 60);
 pub type CallKey = (Actor, Ulid);
 
 struct Call<Answer> {
+    /// The action's name, so an ID reused for another action is refused rather than given this one's answer.
+    name: String,
     answer: Arc<OnceCell<Answer>>,
     asked_at: Instant,
 }
@@ -53,8 +55,8 @@ fn forget_stale<Answer>(calls: &mut HashMap<CallKey, Call<Answer>>, now: Instant
 impl<Answer: Clone + Send + Sync + 'static> RequestReplays<Answer> {
     /// Runs `work` for the first ask of this key; a repeat waits for that run
     /// and gets its answer. The run goes on if the asker goes away. An error
-    /// only when the run itself failed.
-    pub async fn run_once<Work>(&self, key: CallKey, work: Work) -> Result<Answer, String>
+    /// when the run itself failed, or when the ID was first used for another action.
+    pub async fn run_once<Work>(&self, key: CallKey, name: &str, work: Work) -> Result<Answer, String>
     where
         Work: Future<Output = Answer> + Send + 'static,
     {
@@ -62,7 +64,12 @@ impl<Answer: Clone + Send + Sync + 'static> RequestReplays<Answer> {
             let mut calls = self.calls.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let now = Instant::now();
             forget_stale(&mut calls, now);
-            calls.entry(key).or_insert_with(|| Call { answer: Arc::default(), asked_at: now }).answer.clone()
+            let id = key.1;
+            let call = calls.entry(key).or_insert_with(|| Call { name: name.to_string(), answer: Arc::default(), asked_at: now });
+            if call.name != name {
+                return Err(format!("envelope {id} was already sent as {}, so it can't be {name}", call.name));
+            }
+            call.answer.clone()
         };
         // In its own task so the first run isn't dropped with its asker, which would let a repeat run it again.
         let task = tokio::spawn(async move { answer.get_or_init(|| work).await.clone() });
@@ -86,6 +93,8 @@ mod tests {
         }
     }
 
+    const NAME_ADD: &str = "mission.add";
+
     fn admin_key(id: Ulid) -> CallKey {
         (Actor::from_caller(None, Via::Cli), id)
     }
@@ -95,8 +104,8 @@ mod tests {
         let replays = RequestReplays::default();
         let runs = Arc::new(AtomicUsize::new(0));
         let id = Ulid::new();
-        let first = replays.run_once(admin_key(id), counting_work(&runs, Duration::ZERO)).await;
-        let second = replays.run_once(admin_key(id), counting_work(&runs, Duration::ZERO)).await;
+        let first = replays.run_once(admin_key(id), NAME_ADD, counting_work(&runs, Duration::ZERO)).await;
+        let second = replays.run_once(admin_key(id), NAME_ADD, counting_work(&runs, Duration::ZERO)).await;
         assert_eq!((first, second), (Ok("run 1".into()), Ok("run 1".into())));
         assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
@@ -108,11 +117,11 @@ mod tests {
         let id = Ulid::new();
         let first = tokio::spawn({
             let (replays, work) = (replays.clone(), counting_work(&runs, Duration::from_millis(100)));
-            async move { replays.run_once(admin_key(id), work).await }
+            async move { replays.run_once(admin_key(id), NAME_ADD, work).await }
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         first.abort();
-        let repeat = replays.run_once(admin_key(id), counting_work(&runs, Duration::ZERO)).await;
+        let repeat = replays.run_once(admin_key(id), NAME_ADD, counting_work(&runs, Duration::ZERO)).await;
         assert_eq!(repeat, Ok("run 1".into()));
         assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
@@ -123,18 +132,29 @@ mod tests {
         let runs = Arc::new(AtomicUsize::new(0));
         let id = Ulid::new();
         let session = Actor::from_caller(Some(Caller { deployment: "d".into(), position: "p".into() }), Via::Mcp);
-        replays.run_once(admin_key(id), counting_work(&runs, Duration::ZERO)).await.unwrap();
-        replays.run_once((session, id), counting_work(&runs, Duration::ZERO)).await.unwrap();
+        replays.run_once(admin_key(id), NAME_ADD, counting_work(&runs, Duration::ZERO)).await.unwrap();
+        replays.run_once((session, id), NAME_ADD, counting_work(&runs, Duration::ZERO)).await.unwrap();
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn an_id_reused_for_another_action_is_refused() {
+        let replays = RequestReplays::default();
+        let runs = Arc::new(AtomicUsize::new(0));
+        let id = Ulid::new();
+        replays.run_once(admin_key(id), NAME_ADD, counting_work(&runs, Duration::ZERO)).await.unwrap();
+        let reused = replays.run_once(admin_key(id), "mission.finish", counting_work(&runs, Duration::ZERO)).await;
+        assert!(reused.unwrap_err().contains("already sent as mission.add"));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 
     #[test]
     fn only_finished_calls_are_forgotten() {
         let finished = || Arc::new(OnceCell::new_with(Some(String::new())));
         let now = Instant::now();
-        let mut calls: HashMap<CallKey, Call<String>> = (0..MAX_KEPT_CALLS + 3).map(|_| (admin_key(Ulid::new()), Call { answer: finished(), asked_at: now })).collect();
+        let mut calls: HashMap<CallKey, Call<String>> = (0..MAX_KEPT_CALLS + 3).map(|_| (admin_key(Ulid::new()), Call { name: NAME_ADD.into(), answer: finished(), asked_at: now })).collect();
         let running = admin_key(Ulid::new());
-        calls.insert(running.clone(), Call { answer: Arc::default(), asked_at: now - MAX_KEPT_AGE });
+        calls.insert(running.clone(), Call { name: NAME_ADD.into(), answer: Arc::default(), asked_at: now - MAX_KEPT_AGE });
         forget_stale(&mut calls, now);
         assert_eq!(calls.len(), MAX_KEPT_CALLS);
         assert!(calls.contains_key(&running));
