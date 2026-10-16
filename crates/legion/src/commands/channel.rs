@@ -1,5 +1,5 @@
-//! `channel`: see the channels, open or close one, subscribe, and switch
-//! whether a deployment can send and receive.
+//! `channel`: see the channels, open or close one, subscribe, and set
+//! whether a deployment can send and receive (its permissions).
 
 use legion_proto::{Action, ChannelSwitch, Reply, Subject, DEFAULT_CHANNEL_PORT};
 
@@ -81,7 +81,7 @@ pub async fn run(ctx: &mut Context, action: Option<ChannelAction>, inputs: Chann
             show(&ctx.send(Action::ChannelUnsubscribe { address }, Subject::default()).await?);
             Ok(())
         }
-        ChannelAction::Switch => {
+        ChannelAction::Permissions => {
             let deployment = ctx.deployment().await?;
             let Reply::Channels { channels } = ctx.send(Action::ChannelStatus {}, Subject::default()).await? else { return Err("unexpected reply".into()) };
             let current = channels.switches.iter().find(|set| set.deployment == deployment.id);

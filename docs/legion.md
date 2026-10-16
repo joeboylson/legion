@@ -71,7 +71,7 @@ terminal; `legion` alone lists the commands.
 - `legion mission add`, `list`, `read`, `pause`, `resume`, `done`, `finish`.
 - `legion entry post`: a message (`--to`) or an answer (`--question`).
 - `legion session stop`, `screen` (`--watch` keeps it on view), `key`.
-- `legion channel status`, `open`, `close`, `subscribe`, `unsubscribe`, `switch`, `log`.
+- `legion channel status`, `open`, `close`, `subscribe`, `unsubscribe`, `permissions`, `log`.
 - `legion status` and `legion log` read; `legion service` installs legiond
   and sends nothing.
 

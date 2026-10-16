@@ -175,7 +175,7 @@ pub enum Top {
         #[arg(long)]
         export: Option<String>,
     },
-    /// Link this Legion with others: see, open, close or subscribe to channels, and switch a deployment's sending and receiving.
+    /// Link this Legion with others: see, open, close or subscribe to channels, and set permissions.
     Channel {
         action: Option<ChannelAction>,
         #[arg(long)]
@@ -272,7 +272,7 @@ choices!(ChannelAction {
     Close => "Stop hosting the channel",
     Subscribe => "Subscribe to another Legion's channel",
     Unsubscribe => "Unsubscribe from a channel",
-    Switch => "Switch whether a deployment can send and receive",
+    Permissions => "Set a deployment's channel permissions: whether it can send and receive",
     Log => "Show what the channels carried",
 });
 choices!(ServiceChoice { Install => "Install the service and start it", Remove => "Stop the service and remove it" });

@@ -135,6 +135,7 @@ name:
 - `legion folder add` sends `folder.add`, then `settings.set` when a
   setting is given or picked.
 - `legion operator list` and `legion pipeline list` read `folder.read`.
+- `legion channel permissions` sends `channel.switch`.
 - `legion operator define` and `legion pipeline edit` open the file in your
   editor when no text is given; Legion sees the change itself, as it does
   any edit to `.legion/`.

@@ -105,7 +105,7 @@ async fn the_help_lists_the_action_words() {
     ["folder", "settings", "entry"].iter().for_each(|noun| assert!(help.contains(&format!("  {noun} ")), "{help}"));
     ["setup", "answer", "send"].iter().for_each(|old| assert!(!help.contains(&format!("  {old} ")), "{help}"));
     let channel_help = run_legion(&legion, &["channel", "--help"]);
-    assert!(channel_help.contains("switch") && !channel_help.contains("permissions"), "{channel_help}");
+    assert!(channel_help.contains("permissions") && !channel_help.contains("switch"), "{channel_help}");
     let deployment_help = run_legion(&legion, &["deployment", "--help"]);
     assert!(deployment_help.contains("rename") && deployment_help.contains("repipe"), "{deployment_help}");
 }
