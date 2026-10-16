@@ -396,6 +396,30 @@ impl Action {
     pub fn name(&self) -> String {
         serialized_name(self)
     }
+
+    /// Only looks, changing nothing: a repeat can simply run again, and a
+    /// screen or a log can be large, so a read's result isn't kept.
+    pub fn is_read(&self) -> bool {
+        matches!(
+            self,
+            Action::LegionPing {}
+                | Action::EventsWatch {}
+                | Action::FolderList {}
+                | Action::FolderRead {}
+                | Action::DeploymentList {}
+                | Action::MissionList {}
+                | Action::MissionRead {}
+                | Action::SessionList {}
+                | Action::SessionScreen {}
+                | Action::LogRead { .. }
+                | Action::ToolboxRead { .. }
+                | Action::CalloutList {}
+                | Action::ChannelStatus {}
+                | Action::ChannelDeployments {}
+                | Action::ChannelLog { .. }
+                | Action::HooksStatus {}
+        )
+    }
 }
 
 /// What happened, in the past tense.
@@ -544,6 +568,14 @@ mod tests {
         });
         assert_eq!(Via::Channel("tcp".into()).to_string(), "channel:tcp");
         ["", "telnet", "channel:", "pigeon:coop"].into_iter().for_each(|text| assert!(Via::try_from(text.to_string()).is_err(), "{text}"));
+    }
+
+    #[test]
+    fn reads_change_nothing_and_say_so() {
+        let reads = [Action::SessionScreen {}, Action::LogRead { filter: LogFilter::default() }, Action::MissionList {}, Action::LegionPing {}];
+        assert!(reads.iter().all(Action::is_read));
+        let changes = [Action::MissionAdd { title: "t".into(), body: "b".into() }, Action::SessionKey { key: "enter".into() }, Action::MissionFinish {}];
+        assert!(!changes.iter().any(Action::is_read));
     }
 
     #[test]

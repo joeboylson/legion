@@ -122,6 +122,7 @@ async fn answer(daemon: &Arc<Daemon>, listener: Listener, text: &str) -> Envelop
         Err(refusal) => return refusal,
     };
     let key = (envelope.actor.clone(), envelope.id);
+    let is_read = matches!(&envelope.body, Body::Action(action) if action.is_read());
     let failed = {
         let (failing_daemon, name, reply_to, subject) = (daemon.clone(), envelope.body.name(), Some(envelope.id), envelope.subject.clone());
         move |problem: String| failing_daemon.result_of(name, reply_to, subject, Err(problem))
@@ -133,6 +134,9 @@ async fn answer(daemon: &Arc<Daemon>, listener: Listener, text: &str) -> Envelop
         let acted = tokio::task::spawn_blocking(move || acting_daemon.act(envelope)).await;
         acted.unwrap_or_else(|error| failed(format!("{NAME}d failed: {error}")))
     };
+    if is_read {
+        return work.await;
+    }
     daemon.request_replays.run_once(key, work).await.unwrap_or_else(failed_to_run)
 }
 
