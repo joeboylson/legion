@@ -61,8 +61,8 @@ async fn conversation_on(server: &OpenCodeServer, known: Option<String>) -> Resu
 impl Daemon {
     fn give_back_entries(&self, deployment_id: &str, entry_ids: &[i64]) {
         let state = self.state.lock().unwrap();
-        let Ok((folder_index, _)) = state.find_deployment(deployment_id) else { return };
-        if let Err(error) = state.folders[folder_index].store.mark_undelivered(entry_ids) {
+        let Ok(store) = state.deployment_store(deployment_id) else { return };
+        if let Err(error) = store.mark_undelivered(entry_ids) {
             eprintln!("{}d: couldn't put back the messages parked for a session being handed over: {error}", legion_proto::LEGION);
         }
     }

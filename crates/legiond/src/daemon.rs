@@ -52,16 +52,14 @@ pub struct Daemon {
 /// first. None when legiond doesn't know the session.
 pub fn pending_entries(state: &State, session_id: &str) -> Result<Option<Vec<Entry>>, String> {
     let Some(session) = state.sessions.get(session_id) else { return Ok(None) };
-    let (folder_index, _) = state.find_deployment(&session.deployment)?;
-    state.folders[folder_index].store.undelivered_entries(&session.deployment, &session.position, session.mission.as_ref()).map(Some)
+    state.deployment_store(&session.deployment)?.undelivered_entries(&session.deployment, &session.position, session.mission.as_ref()).map(Some)
 }
 
 /// Records that these entries reached the session, and whether its next
 /// turn will only answer heads-ups.
 pub fn mark_handed(state: &mut State, deployment: &str, session_id: &str, entries: &[Entry]) -> Result<(), String> {
-    let (folder_index, _) = state.find_deployment(deployment)?;
     let entry_ids: Vec<i64> = entries.iter().map(|entry| entry.id).collect();
-    state.folders[folder_index].store.mark_delivered(&entry_ids)?;
+    state.deployment_store(deployment)?.mark_delivered(&entry_ids)?;
     let handed_kinds: Vec<legion_proto::EntryKind> = entries.iter().map(|entry| entry.kind).collect();
     if let (Some(only_announcements), Some(session)) = (is_announcements_only(&handed_kinds), state.sessions.get_mut(session_id)) {
         session.next_turn_answers_announcements = Some(next_turn_is_announcements_only(session.next_turn_answers_announcements, only_announcements));
@@ -145,8 +143,7 @@ impl Daemon {
     pub fn post_entry(&self, deployment_id: &str, author: &str, entry: NewEntry) -> Result<Entry, String> {
         let added = {
             let state = self.state.lock().unwrap();
-            let (folder_index, _) = state.find_deployment(deployment_id)?;
-            state.folders[folder_index].store.add_entry(deployment_id, author, &entry)?
+            state.deployment_store(deployment_id)?.add_entry(deployment_id, author, &entry)?
         };
         let _ = self.events.send(Event::Entry { entry: added.clone() });
         Ok(added)
@@ -265,10 +262,9 @@ impl Daemon {
     fn forward_unreported_turn(&self, info: &SessionInfo, turn_started_ms: i64, answer: &str) {
         let reported_kinds = {
             let state = self.state.lock().unwrap();
-            let Ok((folder_index, _)) = state.find_deployment(&info.deployment) else { return };
+            let Ok(store) = state.deployment_store(&info.deployment) else { return };
             let filter = legion_proto::LogFilter { position: Some(info.position.clone()), since_ms: Some(turn_started_ms), ..Default::default() };
-            state.folders[folder_index]
-                .store
+            store
                 .entries(&info.deployment, &filter)
                 .unwrap_or_default()
                 .into_iter()

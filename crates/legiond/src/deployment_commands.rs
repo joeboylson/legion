@@ -26,8 +26,7 @@ impl Daemon {
                 started_ms: now_ms(),
                 closed_ms: None,
             };
-            folder.store.add_deployment(&deployment)?;
-            folder.deployments.push(deployment.clone());
+            folder.add_deployment(deployment.clone())?;
             deployment
         };
         let started = NewEntry {
@@ -68,7 +67,7 @@ impl Daemon {
             if folder.deployments.iter().any(|known| known.name == name && known.id != deployment.id) {
                 return Err(format!("{} already has a deployment called {name}", folder.name));
             }
-            folder.store.rename_deployment(&deployment.id, name)?;
+            folder.store(&deployment.id)?.rename_deployment(&deployment.id, name)?;
             folder.deployments.iter_mut().filter(|known| known.id == deployment.id).for_each(|known| known.name = name.to_string());
             (Deployment { name: name.to_string(), ..deployment.clone() }, deployment.name)
         };
@@ -98,7 +97,7 @@ impl Daemon {
             let closed_ms = deployment.closed_ms.ok_or_else(|| format!("{} is open already", deployment.name))?;
             let folder = &mut state.folders[folder_index];
             read_pipeline(&folder.path, &deployment.pipeline)?;
-            folder.store.reopen_deployment(&deployment.id)?;
+            folder.store(&deployment.id)?.reopen_deployment(&deployment.id)?;
             folder.deployments.iter_mut().filter(|known| known.id == deployment.id).for_each(|known| known.closed_ms = None);
             (Deployment { closed_ms: None, ..deployment.clone() }, closed_ms)
         };
@@ -127,7 +126,7 @@ impl Daemon {
         let mut state = self.state.lock().unwrap();
         let (folder_index, _) = state.find_deployment(deployment_id)?;
         let folder = &mut state.folders[folder_index];
-        folder.store.close_deployment(deployment_id, closed_ms)?;
+        folder.store(deployment_id)?.close_deployment(deployment_id, closed_ms)?;
         folder.deployments.iter_mut().filter(|known| known.id == deployment_id).for_each(|known| known.closed_ms = Some(closed_ms));
         Ok(())
     }
@@ -142,18 +141,18 @@ impl Daemon {
                 return Err(format!("{} is open: close it first", deployment.name));
             }
             let folder = &mut state.folders[folder_index];
-            let missions = folder.store.missions(&deployment.id)?;
+            let store = folder.store(&deployment.id)?;
+            let missions = store.missions(&deployment.id)?;
             let checkouts: Vec<String> = missions
                 .iter()
                 .map(|mission| {
-                    let worktree = folder.store.worktree(&mission.id)?.filter(|worktree| !worktree.is_removed).map(|worktree| worktree.path);
-                    let parts = folder.store.parts(&mission.id)?.into_iter().map(|part| part.path);
+                    let worktree = store.worktree(&mission.id)?.filter(|worktree| !worktree.is_removed).map(|worktree| worktree.path);
+                    let parts = store.parts(&mission.id)?.into_iter().map(|part| part.path);
                     Ok::<_, String>(worktree.into_iter().chain(parts).collect::<Vec<_>>())
                 })
                 .collect::<Result<Vec<_>, _>>()?
                 .concat();
-            folder.store.delete_deployment(&deployment.id)?;
-            folder.deployments.retain(|known| known.id != deployment.id);
+            folder.delete_deployment(&deployment.id)?;
             (deployment, folder.path.clone(), missions.into_iter().map(|mission| mission.file).collect::<Vec<_>>(), checkouts)
         };
         let leftovers: Vec<String> = checkouts
@@ -177,7 +176,7 @@ impl Daemon {
             if deployment.pipeline == pipeline {
                 return Err(format!("{} already runs {}", deployment.name, pipeline_label(pipeline)));
             }
-            folder.store.set_deployment_pipeline(&deployment.id, pipeline)?;
+            folder.store(&deployment.id)?.set_deployment_pipeline(&deployment.id, pipeline)?;
             folder.deployments.iter_mut().filter(|known| known.id == deployment.id).for_each(|known| known.pipeline = pipeline.to_string());
             (Deployment { pipeline: pipeline.to_string(), ..deployment.clone() }, deployment.pipeline)
         };
@@ -195,7 +194,7 @@ impl Daemon {
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
             let closed_ms = now_ms();
             let folder = &mut state.folders[folder_index];
-            folder.store.close_deployment(&deployment.id, closed_ms)?;
+            folder.store(&deployment.id)?.close_deployment(&deployment.id, closed_ms)?;
             folder.deployments.iter_mut().filter(|known| known.id == deployment.id).for_each(|known| known.closed_ms = Some(closed_ms));
             state.sessions.values_mut().filter(|session| session.deployment == deployment.id).try_for_each(|session| session.stop(DEPLOYMENT_CLOSED_REASON))?;
             deployment

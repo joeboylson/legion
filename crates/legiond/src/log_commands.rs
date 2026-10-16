@@ -14,7 +14,7 @@ impl Daemon {
         let (deployment_id, routed) = {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_deployment(deployment_key)?;
-            let store = &state.folders[folder_index].store;
+            let store = state.folders[folder_index].store(&deployment.id)?;
             let mission_id = entry.mission.as_deref().map(|key| state.resolve_mission(&deployment.id, key)).transpose()?;
             let entry = NewEntry { mission: mission_id.clone().map(String::from), ..entry };
             let mission = mission_id.as_ref().map(|known| store.mission(&deployment.id, known)).transpose()?;
@@ -72,7 +72,7 @@ impl Daemon {
 
     pub fn read_log(&self, deployment_key: &str, filter: &LogFilter) -> Result<Reply, String> {
         let state = self.state.lock().unwrap();
-        let (folder_index, deployment) = state.find_deployment(deployment_key)?;
-        Ok(Reply::Entries { entries: state.folders[folder_index].store.entries(&deployment.id, filter)? })
+        let (_, deployment) = state.find_deployment(deployment_key)?;
+        Ok(Reply::Entries { entries: state.deployment_store(&deployment.id)?.entries(&deployment.id, filter)? })
     }
 }

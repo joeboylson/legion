@@ -79,7 +79,7 @@ impl Daemon {
                     let (folder_index, _) = state.find_open_deployment(&deployment_id).ok()?;
                     let folder = &state.folders[folder_index];
                     let settings = read_settings(&folder.path).inspect_err(|error| eprintln!("{LEGION}d: {error}")).ok()?;
-                    let mission_statuses: Vec<MissionStatus> = folder.store.missions(&deployment_id).ok()?.into_iter().map(|mission| mission.status).collect();
+                    let mission_statuses: Vec<MissionStatus> = folder.store(&deployment_id).ok()?.missions(&deployment_id).ok()?.into_iter().map(|mission| mission.status).collect();
                     let other_sessions_busy = state.sessions.values().any(|session| session.deployment == deployment_id && session.position != STRATEGIST && is_busy(session.activity));
                     let strategist_session = state.sessions.values().find(|session| session.deployment == deployment_id && session.position == STRATEGIST);
                     let view = StrategistView {

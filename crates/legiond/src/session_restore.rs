@@ -57,10 +57,10 @@ impl Daemon {
                 .folders
                 .iter()
                 .flat_map(|folder| {
-                    folder.deployments.iter().filter(|deployment| deployment.closed_ms.is_none()).map(|deployment| {
-                        let recorded = folder.store.running_sessions(&deployment.id).unwrap_or_default();
-                        let held_missions: Vec<(String, MissionId)> = folder
-                            .store
+                    folder.deployments.iter().filter(|deployment| deployment.closed_ms.is_none()).filter_map(|deployment| {
+                        let store = folder.store(&deployment.id).inspect_err(|error| eprintln!("{LEGION}d: {error}")).ok()?;
+                        let recorded = store.running_sessions(&deployment.id).unwrap_or_default();
+                        let held_missions: Vec<(String, MissionId)> = store
                             .missions(&deployment.id)
                             .unwrap_or_default()
                             .into_iter()
@@ -68,10 +68,10 @@ impl Daemon {
                             .filter_map(|mission| mission.holder.map(|holder| (holder, mission.id)))
                             .collect();
                         // Each session records itself again as it starts.
-                        if let Err(error) = folder.store.forget_running_sessions(&deployment.id) {
+                        if let Err(error) = store.forget_running_sessions(&deployment.id) {
                             eprintln!("{LEGION}d: {error}");
                         }
-                        (deployment.id.clone(), sessions_to_restore(&deployment.id, &recorded, &held_missions))
+                        Some((deployment.id.clone(), sessions_to_restore(&deployment.id, &recorded, &held_missions)))
                     })
                 })
                 .collect()

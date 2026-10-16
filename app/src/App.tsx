@@ -67,7 +67,7 @@ export function App() {
   useEffect(() => {
     void readStartingView().then(view => {
       if (view === undefined) return
-      // Debug builds: question:<entry>, folder:<path>, a deployment, its
+      // Debug builds: question:<deployment>:<entry>, folder:<path>, a deployment, its
       // Operators tab (<deployment>/operators), or a position's terminal.
       if (view.deployment.startsWith('question:')) return setOpenQuestionKey(view.deployment)
       if (view.deployment.startsWith('folder:')) return show({ kind: 'folder', path: view.deployment.slice('folder:'.length), folderTab: FOLDER_TABS[0] })

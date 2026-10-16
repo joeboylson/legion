@@ -370,8 +370,11 @@ tool's first comment line.
 
 - `~/.local/share/legion/legiond.sock`: how the command and the app reach
   legiond.
-- `~/.local/share/legion/folders/<name>-<hash>/`: each folder's deployment
-  log (`legion.db`, only ever added to), mission files and worktrees.
+- `~/.local/share/legion/folders/<name>-<hash>/`: each folder's mission files
+  and worktrees, and in `deployments/<id>/legion.db` each deployment's own
+  missions and log (only ever added to). A folder from before deployments had
+  their own stores is split on legiond's first start, and its shared
+  `legion.db` kept beside them as `legion.db.split-<time>`.
 - `~/.local/share/legion/prompts/`: each session's instructions, as Claude
   reads them.
 - `~/.local/share/legion/legiond.log`: legiond's output, when it runs as

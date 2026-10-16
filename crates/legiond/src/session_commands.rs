@@ -6,7 +6,7 @@ use std::{
 };
 
 use legion_proto::{role_of_position, Activity, Deployment, Entry, EntryKind, LogFilter, MissionId, NewEntry, Reply, Role, SessionInfo, COMMANDER, STRATEGIST};
-use legion_store::PartCheckout;
+use legion_store::{PartCheckout, Store};
 
 use crate::{
     shared_tools::{shared_tools, shared_tools_folder},
@@ -79,11 +79,10 @@ fn started_text(position: &str, mission: Option<&MissionId>, part: Option<u32>, 
 }
 
 /// The checkout of the part a session starts on, if it starts on one.
-fn part_checkout_for(state: &State, folder_index: usize, mission: Option<&MissionId>, part: Option<u32>) -> Result<Option<PartCheckout>, String> {
+fn part_checkout_for(store: &dyn Store, mission: Option<&MissionId>, part: Option<u32>) -> Result<Option<PartCheckout>, String> {
     let Some(number) = part else { return Ok(None) };
     let mission = mission.ok_or("a part needs its mission too")?;
-    let checkout = state.folders[folder_index]
-        .store
+    let checkout = store
         .parts(mission)?
         .into_iter()
         .find(|checkout| checkout.part.number == number)
@@ -127,7 +126,7 @@ fn commander_launch(state: &State, folder_index: usize, deployment: &Deployment,
     let fingerprint = team_fingerprint(&team);
     let Team { pipeline_text, copy_limits } = team?;
     let settings = read_settings(&folder.path)?;
-    let recent_postmortems = folder.store.recent_entries_of_kind(EntryKind::Postmortem, RECENT_POSTMORTEM_COUNT)?;
+    let recent_postmortems = folder.recent_entries_of_kind(EntryKind::Postmortem, RECENT_POSTMORTEM_COUNT)?;
     let launch = LaunchPlan {
         position: COMMANDER.to_string(),
         system_prompt: commander_prompt(deployment, &pipeline_text, &copy_limits, &recent_postmortems, &read_callouts(&folder.path), &ToolNaming::claude()),
@@ -152,7 +151,7 @@ fn strategist_launch(state: &State, folder_index: usize, deployment: &Deployment
     let settings = read_settings(&folder.path)?;
     let every_minutes = strategist_check_minutes(&settings).ok_or("the strategist isn't enabled in legion.json")?;
     let team = read_team(&folder.path, &deployment.pipeline)?;
-    let recent_postmortems = folder.store.recent_entries_of_kind(EntryKind::Postmortem, RECENT_POSTMORTEM_COUNT)?;
+    let recent_postmortems = folder.recent_entries_of_kind(EntryKind::Postmortem, RECENT_POSTMORTEM_COUNT)?;
     let briefing = StrategistBriefing { team: &team, every_minutes, recent_postmortems: &recent_postmortems, callouts: &read_callouts(&folder.path), naming: &ToolNaming::claude() };
     Ok(LaunchPlan {
         position: STRATEGIST.to_string(),
@@ -203,7 +202,7 @@ fn operator_launch(
     let mission_with_history = mission
         .map(|mission_id| {
             let (_, body) = state.mission_with_body(folder_index, &deployment.id, mission_id)?;
-            let history = briefing_history(folder.store.entries(&deployment.id, &LogFilter { mission: Some(mission_id.as_str().into()), ..Default::default() })?);
+            let history = briefing_history(folder.store(&deployment.id)?.entries(&deployment.id, &LogFilter { mission: Some(mission_id.as_str().into()), ..Default::default() })?);
             Ok::<_, String>((mission_id, body, history))
         })
         .transpose()?;
@@ -251,14 +250,15 @@ fn mission_working_folder(state: &State, folder_index: usize, deployment_id: &st
     if !is_git_repo(&folder.path) {
         return Ok(folder.path.clone());
     }
-    let worktree = match folder.store.worktree(mission_id)? {
+    let store = folder.store(deployment_id)?;
+    let worktree = match store.worktree(mission_id)? {
         Some(existing) => existing,
         None => {
-            let title = folder.store.mission(deployment_id, mission_id)?.title;
+            let title = store.mission(deployment_id, mission_id)?.title;
             let worktree_name = mission_checkout_name(mission_id, &title);
             let worktree_path = folder.outside_folder.join(WORKTREES_FOLDER_NAME).join(&worktree_name);
             let created = create_worktree(&folder.path, &worktree_path, &format!("{MISSION_BRANCH_PREFIX}{worktree_name}"))?;
-            folder.store.add_worktree(mission_id, &created)?;
+            store.add_worktree(mission_id, &created)?;
             created
         }
     };
@@ -334,7 +334,7 @@ impl Daemon {
         let (spawn_request, commanders_team) = {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
-            let part_checkout = part_checkout_for(&state, folder_index, mission, part)?;
+            let part_checkout = part_checkout_for(state.folders[folder_index].store(&deployment.id)?, mission, part)?;
             let first_prompt = match (&part_checkout, mission) {
                 (Some(checkout), Some(mission_id)) => Some(request.first_prompt.clone().unwrap_or_else(|| part_first_prompt(mission_id, checkout.part.number))),
                 _ => request.first_prompt.clone(),

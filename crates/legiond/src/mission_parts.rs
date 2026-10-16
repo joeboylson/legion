@@ -65,13 +65,13 @@ impl Daemon {
             if !is_git_repo(&folder.path) {
                 return Err(format!("{} isn't in git, so its missions can't be split into separate checkouts", folder.path.display()));
             }
-            let worktree = folder
-                .store
+            let store = folder.store(&deployment.id)?;
+            let worktree = store
                 .worktree(mission)?
                 .filter(|worktree| !worktree.is_removed)
                 .ok_or_else(|| format!("mission {} has no checkout yet; start someone on it before splitting it", mission.tail()))?;
             let mission_folder_name = Path::new(&worktree.path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            let first_number = folder.store.parts(mission)?.len() as u32 + 1;
+            let first_number = store.parts(mission)?.len() as u32 + 1;
             let worktrees_folder = folder.outside_folder.join(WORKTREES_FOLDER_NAME);
             let parts = briefs
                 .iter()
@@ -83,7 +83,7 @@ impl Daemon {
                         branch: part_branch(&worktree.branch, number),
                     };
                     create_part_worktree(&folder.path, Path::new(&checkout.path), &checkout.branch, &worktree.branch)?;
-                    folder.store.add_part(&checkout)?;
+                    store.add_part(&checkout)?;
                     Ok(checkout.part)
                 })
                 .collect::<Result<Vec<Part>, String>>()?;
@@ -103,15 +103,16 @@ impl Daemon {
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
             let folder = &state.folders[folder_index];
             let mission_tail = mission.tail();
-            let worktree = folder.store.worktree(mission)?.ok_or_else(|| format!("mission {mission_tail} has no checkout"))?;
-            let parts = folder.store.parts(mission)?;
+            let store = folder.store(&deployment.id)?;
+            let worktree = store.worktree(mission)?.ok_or_else(|| format!("mission {mission_tail} has no checkout"))?;
+            let parts = store.parts(mission)?;
             let checkout = parts.iter().find(|checkout| checkout.part.number == number).ok_or_else(|| format!("mission {mission_tail} has no part {number}"))?;
             if checkout.part.is_merged {
                 return Err(format!("part {number} of mission {mission_tail} is already merged"));
             }
             let outcome = merge_branch(Path::new(&worktree.path), &checkout.branch)?;
             if outcome == MergeOutcome::Merged {
-                folder.store.mark_part_merged(mission, number)?;
+                store.mark_part_merged(mission, number)?;
                 remove_worktree(&folder.path, Path::new(&checkout.path), &checkout.branch)?;
                 // Its checkout is gone, so its session has nothing left to work in.
                 state
@@ -145,8 +146,7 @@ impl Daemon {
     /// A mission's parts, for reading it.
     pub fn mission_parts(&self, deployment_key: &str, mission: &MissionId) -> Result<Vec<Part>, String> {
         let state = self.state.lock().unwrap();
-        let (folder_index, _) = state.find_deployment(deployment_key)?;
-        Ok(state.folders[folder_index].store.parts(mission)?.into_iter().map(|checkout| checkout.part).collect())
+        Ok(state.deployment_store(deployment_key)?.parts(mission)?.into_iter().map(|checkout| checkout.part).collect())
     }
 }
 

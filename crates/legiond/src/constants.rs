@@ -132,6 +132,8 @@ pub const FOLDERS_FOLDER_NAME: &str = "folders";
 pub const MISSIONS_FOLDER_NAME: &str = "missions";
 pub const WORKTREES_FOLDER_NAME: &str = "worktrees";
 pub const DATABASE_FILE_NAME: &str = "legion.db";
+/// In a folder's outside folder: one folder per deployment, holding its store.
+pub const DEPLOYMENTS_FOLDER_NAME: &str = "deployments";
 pub const FOLDER_REGISTRY_FILE_NAME: &str = "folders.json";
 pub const MACHINE_SETTINGS_FILE_NAME: &str = "settings.json";
 

@@ -79,20 +79,19 @@ impl Daemon {
             let mission_path = folder.outside_folder.join(MISSIONS_FOLDER_NAME).join(mission_file_name(&mission_id, title));
             fs::write(&mission_path, format!("# {title}\n\n{}\n", body.trim()))
                 .map_err(|error| format!("can't write {}: {error}", mission_path.display()))?;
-            folder.store.add_mission(&mission_id, &deployment.id, title, &mission_path.to_string_lossy())?;
+            folder.store(&deployment.id)?.add_mission(&mission_id, &deployment.id, title, &mission_path.to_string_lossy())?;
             (deployment.id, mission_id)
         };
         let added = NewEntry { kind: EntryKind::MissionAdded, mission: Some(mission_id.clone().into()), to: Some(COMMANDER.into()), text: title.to_string(), answers: None };
         self.post_entry(&deployment_id, HUMAN, added)?;
         let state = self.state.lock().unwrap();
-        let (folder_index, _) = state.find_deployment(&deployment_id)?;
-        Ok(Reply::Missions { missions: vec![state.folders[folder_index].store.mission(&deployment_id, &mission_id)?] })
+        Ok(Reply::Missions { missions: vec![state.deployment_store(&deployment_id)?.mission(&deployment_id, &mission_id)?] })
     }
 
     pub fn list_missions(&self, deployment_key: &str) -> Result<Reply, String> {
         let state = self.state.lock().unwrap();
         let (folder_index, deployment) = state.find_deployment(deployment_key)?;
-        Ok(Reply::Missions { missions: state.folders[folder_index].store.missions(&deployment.id)? })
+        Ok(Reply::Missions { missions: state.folders[folder_index].store(&deployment.id)?.missions(&deployment.id)? })
     }
 
     pub fn read_mission(&self, deployment_key: &str, mission_id: &MissionId) -> Result<Reply, String> {
@@ -111,7 +110,7 @@ impl Daemon {
         let deployment_id = {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
-            let mission = state.folders[folder_index].store.mission(&deployment.id, mission_id)?;
+            let mission = state.folders[folder_index].store(&deployment.id)?.mission(&deployment.id, mission_id)?;
             if mission.status == MissionStatus::Done {
                 return Err(format!("mission {} is already done; finish it instead", mission_id.tail()));
             }
@@ -128,11 +127,12 @@ impl Daemon {
             let state = &mut *guard;
             let (folder_index, deployment) = state.find_deployment(deployment_key)?;
             let folder = &state.folders[folder_index];
-            let mission = folder.store.mission(&deployment.id, mission_id)?;
+            let store = folder.store(&deployment.id)?;
+            let mission = store.mission(&deployment.id, mission_id)?;
             if mission.status != MissionStatus::Done {
                 return Err(format!("mission {} isn't done yet", mission_id.tail()));
             }
-            let worktree = folder.store.worktree(mission_id)?.filter(|worktree| !worktree.is_removed);
+            let worktree = store.worktree(mission_id)?.filter(|worktree| !worktree.is_removed);
             // A folder that isn't a git repo gives a mission no branch of its
             // own: its work lands elsewhere (pull requests in other repos), so
             // finishing only closes the mission.
@@ -143,7 +143,7 @@ impl Daemon {
                     let outcome = finish_mission_branch(&folder.path, &worktree, check_command.as_deref())?;
                     let is_finished = !matches!(outcome, FinishOutcome::NeedsHuman(_) | FinishOutcome::Clash { .. });
                     if is_finished {
-                        folder.store.mark_worktree_removed(mission_id)?;
+                        store.mark_worktree_removed(mission_id)?;
                     }
                     (is_finished, finish_entry(outcome, mission_id, &worktree.branch, &worktree.base))
                 }

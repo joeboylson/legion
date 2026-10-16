@@ -93,7 +93,7 @@ const questionItems = (snapshot: DeploymentSnapshot): ItemInDeployment[] =>
   snapshot.openQuestions.map(question => {
     const kind: EscalationKind = question.kind === 'decision' ? 'decision' : 'question'
     return {
-      key: `${kind}:${question.id}`,
+      key: `${kind}:${snapshot.deployment.id}:${question.id}`,
       kind,
       deploymentId: snapshot.deployment.id,
       deploymentName: snapshot.deployment.name,
@@ -118,7 +118,7 @@ const blockedItems = (snapshot: DeploymentSnapshot): ItemInDeployment[] =>
 
 const suggestionItems = (snapshot: DeploymentSnapshot): ItemInDeployment[] =>
   snapshot.suggestions.map(suggestion => ({
-    key: `suggestion:${suggestion.id}`,
+    key: `suggestion:${snapshot.deployment.id}:${suggestion.id}`,
     kind: 'suggestion',
     deploymentId: snapshot.deployment.id,
     deploymentName: snapshot.deployment.name,

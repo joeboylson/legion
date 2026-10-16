@@ -209,14 +209,14 @@ impl Daemon {
                         copies.len() < limit as usize || copies.iter().any(|session| session.activity == legion_proto::Activity::Idle)
                     };
                     let first_has_room = starters.iter().any(has_room);
-                    let missions: Vec<MissionView> = folder
-                        .store
+                    let store = folder.store(deployment_id).ok()?;
+                    let missions: Vec<MissionView> = store
                         .missions(deployment_id)
                         .ok()?
                         .into_iter()
                         .map(|mission| {
                             let handoffs = LogFilter { mission: Some(mission.id.as_str().into()), kinds: Some(vec![EntryKind::Handoff]), ..Default::default() };
-                            let handed_off_at_ms = folder.store.entries(deployment_id, &handoffs).ok().and_then(|entries| entries.last().map(|entry| entry.at_ms));
+                            let handed_off_at_ms = store.entries(deployment_id, &handoffs).ok().and_then(|entries| entries.last().map(|entry| entry.at_ms));
                             let is_being_worked = deployment_sessions.iter().any(|session| {
                                 session.mission.as_ref() == Some(&mission.id) && works_on_mission(is_busy(session.activity), session.turn_started_ms, handed_off_at_ms)
                             });

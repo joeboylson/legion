@@ -310,7 +310,7 @@ pub fn spawn_session(daemon: &Arc<Daemon>, request: SpawnRequest) -> Result<Sess
         let mut state = daemon.state.lock().unwrap();
         state.sessions.insert(session_id.clone(), session);
         // The session runs either way; a failure here only means it won't come back after a restart.
-        let recorded = state.find_deployment(&running.deployment).and_then(|(folder_index, _)| state.folders[folder_index].store.record_running_session(&running));
+        let recorded = state.deployment_store(&running.deployment).and_then(|store| store.record_running_session(&running));
         if let Err(error) = recorded {
             eprintln!("{LEGION}d: {error}");
         }
@@ -349,8 +349,13 @@ pub fn spawn_session(daemon: &Arc<Daemon>, request: SpawnRequest) -> Result<Sess
         let ended_session = {
             let mut state = waiting_daemon.state.lock().unwrap();
             if !waiting_daemon.is_shutting_down.load(Ordering::SeqCst) {
-                // By session ID: a session Legion already took out of its state (to free a copy) has none left to say which folder.
-                let forgotten = state.folders.iter().try_for_each(|folder| folder.store.forget_running_session(&session_id));
+                // By the deployment it was recorded in: a session Legion already took out of its
+                // state (to free a copy) has none left to say. A deployment deleted since took
+                // its store, and the record, with it.
+                let forgotten = match state.deployment_store(&running.deployment) {
+                    Ok(store) => store.forget_running_session(&session_id),
+                    Err(_) => Ok(()),
+                };
                 if let Err(error) = forgotten {
                     eprintln!("{LEGION}d: {error}");
                 }

@@ -78,7 +78,7 @@ describe('escalationsIn', () => {
   })
 
   it('leaves out dismissed suggestions', () => {
-    const items = escalationsIn([snapshot({ suggestions: [entry(7, 'suggestion', 'Add tests')] })], new Set(['suggestion:7']))
+    const items = escalationsIn([snapshot({ suggestions: [entry(7, 'suggestion', 'Add tests')] })], new Set(['suggestion:r1:7']))
     expect(items).toEqual([])
   })
 
@@ -88,17 +88,24 @@ describe('escalationsIn', () => {
       new Set(),
     )
     expect(items.map(item => item.kind)).toEqual(['question', 'decision', 'suggestion'])
-    expect(items[1]).toMatchObject({ key: 'decision:9', questionId: 9, text: 'Used SQLite, not Postgres' })
+    expect(items[1]).toMatchObject({ key: 'decision:r1:9', questionId: 9, text: 'Used SQLite, not Postgres' })
   })
 
   it('leaves out dismissed decisions', () => {
-    expect(escalationsIn([snapshot({ openQuestions: [entry(9, 'decision', 'Used SQLite')] })], new Set(['decision:9']))).toEqual([])
+    expect(escalationsIn([snapshot({ openQuestions: [entry(9, 'decision', 'Used SQLite')] })], new Set(['decision:r1:9']))).toEqual([])
+  })
+
+  it('tells apart questions with the same entry number in different deployments, since each counts its own', () => {
+    const otherDeployment = { ...deployment, id: 'r2' }
+    const snapshots = [snapshot({ openQuestions: [entry(9, 'question', 'Which port?')] }), snapshot({ deployment: otherDeployment, openQuestions: [entry(9, 'question', 'Which host?')] })]
+    expect(escalationsIn(snapshots, new Set()).map(item => item.key)).toEqual(['question:r1:9', 'question:r2:9'])
+    expect(escalationsIn(snapshots, new Set(['question:r1:9'])).map(item => item.text)).toEqual(['Which host?'])
   })
 
   it('marks what a closed deployment left unanswered as closed', () => {
     const closedDeployment = { ...deployment, closed_ms: 1 }
     const items = escalationsIn([snapshot({ deployment: closedDeployment, openQuestions: [entry(9, 'decision', 'Used SQLite')] })], new Set())
-    expect(items.map(item => [item.key, item.isClosed])).toEqual([['decision:9', true]])
+    expect(items.map(item => [item.key, item.isClosed])).toEqual([['decision:r1:9', true]])
     expect(escalationsIn([snapshot({ openQuestions: [entry(9, 'decision', 'Used SQLite')] })], new Set())[0]?.isClosed).toBe(false)
   })
 

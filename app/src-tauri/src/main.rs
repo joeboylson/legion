@@ -45,7 +45,7 @@ struct StartingView {
 }
 
 /// `deployment`, `deployment/position`, or a page named by kind (`folder:<path>`,
-/// `question:<entry>`), which is passed on whole: a path has slashes too.
+/// `question:<deployment>:<entry>`), which is passed on whole: a path has slashes too.
 fn parse_starting_view(requested: &str) -> StartingView {
     let names_a_page = requested.starts_with("folder:") || requested.starts_with("question:");
     match requested.split_once('/') {
