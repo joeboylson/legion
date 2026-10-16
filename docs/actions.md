@@ -125,6 +125,35 @@ web address is the admin `via: "web"`; on the socket a client may say `cli`,
 `app` or `mcp`, and speaks as the admin or as a session; `actor.machine` is
 always this machine.
 
+## The action record
+
+Every action that changes something is written to the action record once
+it has run, with its result straight after it; every event as it's sent.
+Reads (`*.list`, `*.read`, `session.screen`, `log.read` …) and their
+results are left out. `session.key` and `session.input` are written like
+any other action.
+
+- **Where:** in the store of the deployment the envelope's `subject` names,
+  so deleting a deployment deletes its record. What's about no deployment
+  (`folder.add`, `settings.set`, `channel.*`, `channels.changed`, an
+  action on a deployment already deleted) goes in the machine's own store:
+  `machine.db` in Legion's data folder with SQLite, or the store named
+  `machine/<this machine>` with Postgres.
+- **Scrubbed:** envelopes are kept whole, but anything in them that looks
+  like a secret (API keys and tokens, AWS keys, `Bearer …`, private key
+  blocks, passwords in `password=…` or a connection string, JWTs) is
+  replaced with `[scrubbed: <kind>]` first.
+- **In order:** each envelope gets a place, a number that counts up in the
+  order it was written and is never used again, so the record can be read
+  forward from a saved place. Its fields (`name`, `type`, the actor and
+  subject, `cause`, `reply_to`) are columns too, for querying and export.
+- **Kept** 14 days, and never past the place a reader (a hook or an
+  adapter, later) has saved, but at most about 500 MB per store: past
+  that the oldest days go anyway and that reader has fallen behind. The
+  day being written is always kept. legiond checks once a day.
+- A record that can't be written is said in legiond's output; the action
+  still stands.
+
 ## The `legion` command's words
 
 `legion <noun> <verb>` sends `<noun>.<verb>`, with `via: "cli"`; Legion's

@@ -62,6 +62,11 @@ impl FolderState {
             .ok_or_else(|| format!("deployment {deployment_id} has no store in {}", self.name))
     }
 
+    /// Every deployment's store.
+    pub fn stores(&self) -> impl Iterator<Item = &dyn Store> {
+        self.stores.values().map(|store| store.as_ref() as &dyn Store)
+    }
+
     /// Gives a new deployment its own store.
     pub fn add_deployment(&mut self, deployment: Deployment) -> Result<(), String> {
         let store = open_deployment_store(&self.store_adapter, &self.outside_folder, &deployment.id)?;

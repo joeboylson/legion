@@ -2319,6 +2319,7 @@ dependencies = [
  "legion-store-postgres",
  "legion-store-sqlite",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "serde_path_to_error",

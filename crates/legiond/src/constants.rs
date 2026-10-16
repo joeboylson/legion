@@ -134,6 +134,10 @@ pub const FOLDERS_FOLDER_NAME: &str = "folders";
 pub const MISSIONS_FOLDER_NAME: &str = "missions";
 pub const WORKTREES_FOLDER_NAME: &str = "worktrees";
 pub const DATABASE_FILE_NAME: &str = "legion.db";
+/// The SQLite store, in the data folder, keeping the action record of what's about no deployment.
+pub const MACHINE_DATABASE_FILE_NAME: &str = "machine.db";
+/// The Postgres store keeping it: one per machine sharing the database, by its name.
+pub const MACHINE_STORE_NAME_PREFIX: &str = "machine/";
 /// In a folder's outside folder: one folder per deployment, holding its store.
 pub const DEPLOYMENTS_FOLDER_NAME: &str = "deployments";
 pub const FOLDER_REGISTRY_FILE_NAME: &str = "folders.json";

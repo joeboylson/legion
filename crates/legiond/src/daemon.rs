@@ -13,6 +13,7 @@ use legion_store::{now_ms, RESTARTED_FRESH_REASON};
 
 use crate::context_handover::{note_request, on_turn_end, HandoverAction};
 use crate::{
+    action_record::RecordQueue,
     added_events::AddedEvents,
     channels::ChannelManager,
     door::Cause,
@@ -25,7 +26,7 @@ use crate::{
     machine_settings::{read_machine_settings, MachineSettings},
     request_replays::RequestReplays,
     sessions::Session,
-    store_adapters::StoreAdapter,
+    store_adapters::{open_machine_store, DeploymentStore, StoreAdapter},
 };
 
 pub struct Config {
@@ -87,6 +88,10 @@ pub struct State {
     /// When each deployment's strategist last started, and was last asked for a check.
     pub strategist_started_at: HashMap<String, i64>,
     pub strategist_checked_at: HashMap<String, i64>,
+    /// The action record of what's about no deployment.
+    pub machine_record: DeploymentStore,
+    /// When every store's record was last kept to its limits.
+    pub record_kept_ms: Option<i64>,
 }
 
 /// A session that was running when legiond stopped, waiting for room to start again.
@@ -110,7 +115,8 @@ pub struct ActivityReport {
 }
 
 impl Daemon {
-    pub fn new(config: Config) -> Arc<Daemon> {
+    /// Starts writing the action record too.
+    pub fn new(config: Config) -> Result<Arc<Daemon>, String> {
         let folders = read_folder_registry(&config.data_folder)
             .into_iter()
             .filter_map(|path| {
@@ -119,7 +125,10 @@ impl Daemon {
                     .ok()
             })
             .collect();
-        let events = Events::new(machine_name());
+        let machine = machine_name();
+        let machine_record = open_machine_store(&config.store_adapter, &config.data_folder, &machine)?;
+        let (record, queued_for_record) = RecordQueue::new();
+        let events = Events::new(machine, record);
         let state = State {
             folders,
             sessions: HashMap::new(),
@@ -129,9 +138,13 @@ impl Daemon {
             pending_restores: Vec::new(),
             strategist_started_at: HashMap::new(),
             strategist_checked_at: HashMap::new(),
+            machine_record,
+            record_kept_ms: None,
         };
         let channels = ChannelManager::new(config.data_folder.clone(), events.clone());
-        Arc::new(Daemon { config, state: Mutex::new(state), events, channels, request_replays: RequestReplays::default(), added_events: AddedEvents::default(), is_shutting_down: AtomicBool::new(false) })
+        let daemon = Arc::new(Daemon { config, state: Mutex::new(state), events, channels, request_replays: RequestReplays::default(), added_events: AddedEvents::default(), is_shutting_down: AtomicBool::new(false) });
+        daemon.start_action_record(queued_for_record)?;
+        Ok(daemon)
     }
 
     /// Read fresh each time, so a change to settings.json needs no restart.

@@ -703,7 +703,7 @@ mod tests {
     fn manager() -> (ChannelManager, PathBuf) {
         let folder = std::env::temp_dir().join(format!("legion-channel-test-{}", new_id()));
         std::fs::create_dir_all(&folder).unwrap();
-        (ChannelManager::new(folder.clone(), Events::new(machine_name())), folder)
+        (ChannelManager::new(folder.clone(), Events::new(machine_name(), crate::action_record::RecordQueue::new().0)), folder)
     }
 
     fn free_port() -> u16 {

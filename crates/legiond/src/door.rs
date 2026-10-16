@@ -1,6 +1,8 @@
 //! The door: every action legiond takes comes in here as an envelope and
 //! leaves a result tied to it by `reply_to`. Hooks and the action record go
-//! here, so nothing gets around them.
+//! here, so nothing gets around them. An action that changes something is
+//! written to the record once it has run, with its result straight after;
+//! a read and its result are left out.
 
 use std::sync::Arc;
 
@@ -33,6 +35,8 @@ impl Daemon {
     /// Takes an action whose actor is already settled by where it came in,
     /// and returns its result.
     pub fn act(self: &Arc<Self>, envelope: Envelope) -> Envelope {
+        let is_recorded = envelope.v == ENVELOPE_VERSION && matches!(&envelope.body, Body::Action(action) if !action.is_read());
+        let recorded_action = is_recorded.then(|| envelope.clone());
         let Envelope { v, id, actor, subject, body, .. } = envelope;
         let name = body.name();
         let outcome = match body {
@@ -40,7 +44,12 @@ impl Daemon {
             Body::Action(action) => self.take_action(&actor, &subject, action, Cause(id)),
             other => Err(format!("legiond takes actions, not {}s", other.type_name())),
         };
-        self.result_of(name, Some(id), subject, outcome)
+        let result = self.result_of(name, Some(id), subject, outcome);
+        if let Some(action) = recorded_action {
+            self.events.record(action);
+            self.events.record(result.clone());
+        }
+        result
     }
 
     /// The result envelope for an action, from Legion on this machine.

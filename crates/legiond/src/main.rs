@@ -5,6 +5,7 @@
 //!     legiond [--addon <folder>] [--claude <command>] [--app <folder>]
 
 mod access;
+mod action_record;
 mod added_events;
 mod callouts;
 mod channel_delivery;
@@ -55,6 +56,8 @@ mod opencode_watch;
 mod permission_answers;
 mod permission_rules;
 mod prompts;
+mod record_retention;
+mod record_scrubbing;
 mod request_replays;
 mod deployment_commands;
 mod door;
@@ -163,7 +166,7 @@ async fn run() -> Result<(), String> {
     let app_folder = arguments.app_folder;
 
     let config = Config { data_folder, socket_path: socket_path.clone(), addon_folder: arguments.addon_folder, claude_command: arguments.claude_command, binary_folder, store_adapter };
-    let daemon = Daemon::new(config);
+    let daemon = Daemon::new(config)?;
     let folder_count = daemon.state.lock().unwrap().folders.len();
     println!("{NAME}d: listening on {} (Claude Code {}, {folder_count} folders)", socket_path.display(), version_label(claude_version));
 
@@ -190,6 +193,7 @@ async fn run() -> Result<(), String> {
                 ticking_daemon.restart_pending_sessions();
                 ticking_daemon.tell_commanders_about_team_changes();
                 ticking_daemon.keep_strategists();
+                ticking_daemon.keep_action_records();
             })
             .await;
         }

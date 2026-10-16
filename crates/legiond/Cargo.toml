@@ -15,6 +15,7 @@ legion-store = { path = "../legion-store" }
 legion-store-postgres = { path = "../../adapters/store/postgres" }
 legion-store-sqlite = { path = "../../adapters/store/sqlite" }
 portable-pty = "0.9"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1.20"

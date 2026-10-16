@@ -18,7 +18,7 @@ use legion_store_postgres::{PostgresDatabase, PostgresStore, LEGION_SCHEMA};
 use legion_store_sqlite::{split_by_deployment, SqliteStore};
 
 use crate::{
-    constants::{DATABASE_FILE_NAME, DEPLOYMENTS_FOLDER_NAME},
+    constants::{DATABASE_FILE_NAME, DEPLOYMENTS_FOLDER_NAME, MACHINE_DATABASE_FILE_NAME, MACHINE_STORE_NAME_PREFIX},
     store_setting::StoreSetting,
 };
 
@@ -118,6 +118,16 @@ pub fn open_deployment_store(adapter: &StoreAdapter, outside_folder: &Path, depl
             let store_name = format!("{}{deployment_id}", postgres_store_name_prefix(outside_folder)?);
             Ok(Box::new(PostgresStore::open(database.clone(), &store_name)))
         }
+    }
+}
+
+/// The store holding the action record of what's about no deployment: a
+/// file in the data folder, or a store named for this machine, so machines
+/// sharing a Postgres database keep theirs apart.
+pub fn open_machine_store(adapter: &StoreAdapter, data_folder: &Path, machine: &str) -> Result<DeploymentStore, String> {
+    match adapter {
+        StoreAdapter::Sqlite => Ok(Box::new(SqliteStore::open(&data_folder.join(MACHINE_DATABASE_FILE_NAME))?)),
+        StoreAdapter::Postgres(database) => Ok(Box::new(PostgresStore::open(database.clone(), &format!("{MACHINE_STORE_NAME_PREFIX}{machine}")))),
     }
 }
 
