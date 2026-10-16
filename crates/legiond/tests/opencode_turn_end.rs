@@ -34,7 +34,7 @@ async fn a_handoff_ends_the_turn_and_a_send_to_nobody_fails() {
     let requests = Arc::new(Mutex::new(Vec::new()));
     serve_opencode(port, argument_after(&launch, "--session"), Arc::new(AtomicBool::new(false)), requests.clone());
     let mission = legion.first_mission(&deployment).await;
-    let mut session = legion.client_as(&deployment, OPERATOR).await;
+    let mut session = legion.client_as(&deployment, OPERATOR);
 
     session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Note, None, "working") }).await.unwrap();
     assert_eq!(interrupts(&requests), 0, "a note doesn't end the turn");

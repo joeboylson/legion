@@ -3,14 +3,16 @@
 
 mod common;
 
+use std::path::Path;
+
 use common::ThrowawayLegion;
 use futures_util::{SinkExt, StreamExt};
-use legion_proto::{Command, Outcome, Reply, Request, ServerMessage, ENV_SOCKET};
+use legion_proto::{Command, Outcome, Reply, Request, ServerMessage};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
-async fn dial() -> WebSocketStream<UnixStream> {
-    let stream = UnixStream::connect(std::env::var_os(ENV_SOCKET).unwrap()).await.unwrap();
+async fn dial(socket: &Path) -> WebSocketStream<UnixStream> {
+    let stream = UnixStream::connect(socket).await.unwrap();
     tokio_tungstenite::client_async("ws://legiond/ws", stream).await.unwrap().0
 }
 
@@ -34,13 +36,13 @@ async fn a_repeated_key_adds_one_mission_and_gets_the_same_reply() {
     let deployment = legion.start_deployment_with_a_mission().await;
     let add = || Command::MissionAdd { deployment: deployment.clone(), title: "once".into(), body: "Say echo.".into() };
 
-    let mut dropped = dial().await;
+    let mut dropped = dial(&legion.socket).await;
     send(&mut dropped, "call-1", add()).await;
     drop(dropped);
-    let mut fresh = dial().await;
+    let mut fresh = dial(&legion.socket).await;
     send(&mut fresh, "call-1", add()).await;
     let first = outcome_of(&mut fresh).await;
-    let mut later = dial().await;
+    let mut later = dial(&legion.socket).await;
     send(&mut later, "call-1", add()).await;
     let second = outcome_of(&mut later).await;
 
