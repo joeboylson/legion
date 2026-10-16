@@ -8,7 +8,7 @@ import type { RosterEntry } from './roster'
 
 const running = (position: string): RosterEntry => ({
   position,
-  session: { deployment: 'd1', position, mission: 7, activity: 'busy', can_see_state: true, detail: null, is_stuck_starting: false, model: null, context_percent: null, part: null } satisfies SessionInfo,
+  session: { deployment: 'd1', position, mission: '01JA2B3C4D5E6F7G8H9J000007', activity: 'busy', can_see_state: true, detail: null, is_stuck_starting: false, model: null, context_percent: null, part: null } satisfies SessionInfo,
 })
 const inactive = (position: string): RosterEntry => ({ position })
 
@@ -18,7 +18,7 @@ const entry = (from: string, to: string | null): Entry => ({
   id: 1,
   deployment: 'd1',
   at_ms: 0,
-  mission: 7,
+  mission: '01JA2B3C4D5E6F7G8H9J000007',
   from,
   to,
   kind: 'message',

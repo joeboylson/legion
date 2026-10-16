@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
-use legion_proto::{Entry, EntryKind, LogFilter};
+use legion_proto::{Entry, EntryKind, LogFilter, MissionId};
 
 fn passes_filter(entry: &Entry, filter: &LogFilter, answered_question_ids: &HashSet<i64>) -> bool {
-    let is_on_mission = filter.mission.is_none_or(|mission| entry.mission == Some(mission));
+    let is_on_mission = filter.mission.as_deref().is_none_or(|mission| entry.mission.as_ref().map(MissionId::as_str) == Some(mission));
     let involves_position = filter
         .position
         .as_ref()
@@ -33,9 +33,10 @@ pub fn briefing_history(entries: Vec<Entry>) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
 
-    fn entry(id: i64, kind: EntryKind, from: &str, to: Option<&str>, mission: Option<u32>, answers: Option<i64>) -> Entry {
-        Entry { id, deployment: "r".into(), at_ms: id * 1000, mission, from: from.into(), to: to.map(String::from), kind, text: String::new(), answers }
+    fn entry(id: i64, kind: EntryKind, from: &str, to: Option<&str>, mission_seed: Option<u32>, answers: Option<i64>) -> Entry {
+        Entry { id, deployment: "r".into(), at_ms: id * 1000, mission: mission_seed.map(test_mission_id), from: from.into(), to: to.map(String::from), kind, text: String::new(), answers }
     }
 
     fn sample_log() -> Vec<Entry> {
@@ -58,7 +59,7 @@ mod tests {
 
     #[test]
     fn by_mission() {
-        let filter = LogFilter { mission: Some(1), ..Default::default() };
+        let filter = LogFilter { mission: Some(test_mission_id(1).into()), ..Default::default() };
         assert_eq!(ids(&entries_matching(sample_log(), &filter)), vec![1, 3]);
     }
 

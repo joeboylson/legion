@@ -145,8 +145,8 @@ impl Daemon {
             let checkouts: Vec<String> = missions
                 .iter()
                 .map(|mission| {
-                    let worktree = folder.store.worktree(mission.number)?.filter(|worktree| !worktree.is_removed).map(|worktree| worktree.path);
-                    let parts = folder.store.parts(mission.number)?.into_iter().map(|part| part.path);
+                    let worktree = folder.store.worktree(&mission.id)?.filter(|worktree| !worktree.is_removed).map(|worktree| worktree.path);
+                    let parts = folder.store.parts(&mission.id)?.into_iter().map(|part| part.path);
                     Ok::<_, String>(worktree.into_iter().chain(parts).collect::<Vec<_>>())
                 })
                 .collect::<Result<Vec<_>, _>>()?

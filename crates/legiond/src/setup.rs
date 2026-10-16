@@ -131,6 +131,9 @@ pub struct Settings {
     /// Models operators can pick by name, each with the harness that runs it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, ModelEntry>,
+    /// Other ways to give a deployment work, such as a folder missions are dropped into.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<crate::control_adapters::ControlAdapter>,
 }
 
 /// `"spark-fast": { "harness": "opencode", "address": "http://spark:8002/v1", "model": "qwen3.6-35b-a3b" }` in legion.json's `models`.

@@ -57,7 +57,7 @@ pub fn sessions_table(sessions: &[SessionInfo], deployment_names: &dyn Fn(&str) 
                 Cell::new(deployment_names(&session.deployment)),
                 Cell::new(&session.position).add_attribute(Attribute::Bold),
                 activity_cell(session.activity),
-                optional(session.mission.map(|number| format!("#{number}"))),
+                optional(session.mission.as_ref().map(|mission| format!("#{}", mission.tail()))),
                 optional(session.context_percent.map(|percent| format!("{percent}%"))),
                 optional(session.detail.as_deref()),
             ]
@@ -69,7 +69,7 @@ pub fn sessions_table(sessions: &[SessionInfo], deployment_names: &dyn Fn(&str) 
 pub fn missions_table(missions: &[Mission]) -> String {
     let rows = missions
         .iter()
-        .map(|mission| vec![faint(format!("#{}", mission.number)), status_cell(mission.status), optional(mission.holder.as_deref()), Cell::new(&mission.title)])
+        .map(|mission| vec![faint(format!("#{}", mission.id.tail())), status_cell(mission.status), optional(mission.holder.as_deref()), Cell::new(&mission.title)])
         .collect();
     table(&["#", "Status", "With", "Mission"], rows)
 }
@@ -144,7 +144,7 @@ pub fn entries_text(entries: &[Entry]) -> String {
         .iter()
         .map(|entry| {
             let to = entry.to.as_ref().map(|to| format!(" → {to}")).unwrap_or_default();
-            let mission = entry.mission.map(|number| format!(" [#{number}]")).unwrap_or_default();
+            let mission = entry.mission.as_ref().map(|mission| format!(" [#{}]", mission.tail())).unwrap_or_default();
             format!(
                 "{} {} {}{to} {}{mission}  {}",
                 console::style(format!("#{}", entry.id)).dim(),
@@ -187,7 +187,7 @@ pub fn mission_view(mission: &Mission, entries: &[Entry]) -> String {
         .collect();
     format!(
         "{} {}\n{}{holder}\n\n{}",
-        console::style(format!("#{}", mission.number)).dim(),
+        console::style(format!("#{}", mission.id.tail())).dim(),
         console::style(&mission.title).bold(),
         console::style(status).cyan(),
         if steps.is_empty() { "Nothing has happened yet.".to_string() } else { steps.join("\n") }
@@ -209,7 +209,7 @@ pub fn reply_display(reply: &Reply) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use legion_proto::{DecisionDetail, PipelineDetail};
+    use legion_proto::{DecisionDetail, MissionId, PipelineDetail};
 
     use super::*;
 
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_missions_way_reads_as_steps() {
-        let entry = |from: &str, kind, text: &str| Entry { id: 1, deployment: "d".into(), at_ms: 0, mission: Some(7), from: from.into(), to: None, kind, text: text.into(), answers: None };
+        let entry = |from: &str, kind, text: &str| Entry { id: 1, deployment: "d".into(), at_ms: 0, mission: Some(MissionId::new("01JA2B3C4D5E6F7G8H9J000007".into())), from: from.into(), to: None, kind, text: text.into(), answers: None };
         assert_eq!(mission_step(&entry("human", EntryKind::MissionAdded, "")), Some("added".into()));
         assert_eq!(mission_step(&entry("poet", EntryKind::Handoff, "→ commander: wrote it")), Some("poet handed it to commander".into()));
         assert_eq!(mission_step(&entry("editor", EntryKind::Done, "ok")), Some("editor reported it done".into()));

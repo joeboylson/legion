@@ -4,13 +4,14 @@
 
 use std::path::Path;
 
-use legion_proto::{Entry, EntryKind, LogFilter, Mission, NewEntry, Deployment, Part};
+use legion_proto::{Entry, EntryKind, LogFilter, Mission, MissionId, NewEntry, Deployment, Part};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
     constants::{LEGIOND_STOPPED_REASON, RESTARTED_FRESH_REASON},
     entry_filter::entries_matching,
     mission_status::mission_standing,
+    store_migration::{convert_mission_numbers, has_numbered_missions},
 };
 
 /// SQL for a session-ended row, aliased `row`, in a query with the
@@ -37,7 +38,10 @@ pub struct Worktree {
     pub is_removed: bool,
 }
 
-const SCHEMA: &str = "
+/// Kept in the database's `user_version`. 1: missions are named by ULID, not number.
+const SCHEMA_VERSION: i64 = 1;
+
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS deployments (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -46,7 +50,7 @@ CREATE TABLE IF NOT EXISTS deployments (
     closed_ms INTEGER
 );
 CREATE TABLE IF NOT EXISTS missions (
-    number INTEGER PRIMARY KEY,
+    id TEXT PRIMARY KEY,
     deployment TEXT NOT NULL REFERENCES deployments(id),
     title TEXT NOT NULL,
     file TEXT NOT NULL
@@ -55,7 +59,7 @@ CREATE TABLE IF NOT EXISTS entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     deployment TEXT NOT NULL REFERENCES deployments(id),
     at_ms INTEGER NOT NULL,
-    mission INTEGER,
+    mission TEXT,
     from_position TEXT NOT NULL,
     to_position TEXT,
     kind TEXT NOT NULL,
@@ -74,7 +78,7 @@ CREATE TRIGGER IF NOT EXISTS entries_removed_only_when_closed BEFORE DELETE ON e
 CREATE TABLE IF NOT EXISTS delivered_entries (entry INTEGER PRIMARY KEY);
 -- Each mission's own checkout of the repo, on its own branch.
 CREATE TABLE IF NOT EXISTS worktrees (
-    mission INTEGER PRIMARY KEY REFERENCES missions(number),
+    mission TEXT PRIMARY KEY REFERENCES missions(id),
     path TEXT NOT NULL,
     branch TEXT NOT NULL,
     base TEXT NOT NULL,
@@ -83,7 +87,7 @@ CREATE TABLE IF NOT EXISTS worktrees (
 );
 -- The parts a mission's step was split into, each in its own checkout.
 CREATE TABLE IF NOT EXISTS parts (
-    mission INTEGER NOT NULL REFERENCES missions(number),
+    mission TEXT NOT NULL REFERENCES missions(id),
     number INTEGER NOT NULL,
     brief TEXT NOT NULL,
     path TEXT NOT NULL,
@@ -96,7 +100,7 @@ CREATE TABLE IF NOT EXISTS parts (
 CREATE TABLE IF NOT EXISTS running_sessions (
     deployment TEXT NOT NULL,
     position TEXT NOT NULL,
-    mission INTEGER,
+    mission TEXT,
     part INTEGER,
     session_id TEXT NOT NULL,
     PRIMARY KEY (deployment, position)
@@ -115,7 +119,7 @@ pub struct PartCheckout {
 pub struct RunningSession {
     pub deployment: String,
     pub position: String,
-    pub mission: Option<u32>,
+    pub mission: Option<MissionId>,
     pub part: Option<u32>,
     pub session_id: String,
 }
@@ -142,7 +146,7 @@ fn entry_from_row(row: &Row) -> rusqlite::Result<Entry> {
         id: row.get(0)?,
         deployment: row.get(1)?,
         at_ms: row.get(2)?,
-        mission: row.get(3)?,
+        mission: row.get::<_, Option<String>>(3)?.map(MissionId::new),
         from: row.get(4)?,
         to: row.get(5)?,
         kind,
@@ -164,14 +168,20 @@ fn deployment_from_row(row: &Row) -> rusqlite::Result<Deployment> {
 
 fn part_from_row(row: &Row) -> rusqlite::Result<PartCheckout> {
     Ok(PartCheckout {
-        part: Part { mission: row.get(0)?, number: row.get(1)?, brief: row.get(2)?, is_merged: row.get::<_, i64>(5)? != 0 },
+        part: Part { mission: MissionId::new(row.get(0)?), number: row.get(1)?, brief: row.get(2)?, is_merged: row.get::<_, i64>(5)? != 0 },
         path: row.get(3)?,
         branch: row.get(4)?,
     })
 }
 
 fn running_session_from_row(row: &Row) -> rusqlite::Result<RunningSession> {
-    Ok(RunningSession { deployment: row.get(0)?, position: row.get(1)?, mission: row.get(2)?, part: row.get(3)?, session_id: row.get(4)? })
+    Ok(RunningSession {
+        deployment: row.get(0)?,
+        position: row.get(1)?,
+        mission: row.get::<_, Option<String>>(2)?.map(MissionId::new),
+        part: row.get(3)?,
+        session_id: row.get(4)?,
+    })
 }
 
 fn worktree_from_row(row: &Row) -> rusqlite::Result<Worktree> {
@@ -185,9 +195,19 @@ fn worktree_from_row(row: &Row) -> rusqlite::Result<Worktree> {
 }
 
 impl Store {
+    /// Brings a database from before missions had ULIDs up to date first,
+    /// all at once, so it's never left half converted.
     pub fn open(path: &Path) -> Result<Store, String> {
-        let database = Connection::open(path).map_err(|error| format!("can't open {}: {error}", path.display()))?;
-        database.execute_batch(SCHEMA).map_err(database_error)?;
+        let mut database = Connection::open(path).map_err(|error| format!("can't open {}: {error}", path.display()))?;
+        let transaction = database.transaction().map_err(database_error)?;
+        let schema_version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(database_error)?;
+        let is_out_of_date = schema_version < SCHEMA_VERSION;
+        if is_out_of_date && has_numbered_missions(&transaction)? {
+            convert_mission_numbers(&transaction)?;
+        }
+        transaction.execute_batch(SCHEMA).map_err(database_error)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(database_error)?;
+        transaction.commit().map_err(database_error)?;
         Ok(Store { database })
     }
 
@@ -228,8 +248,8 @@ impl Store {
     pub fn delete_deployment(&self, deployment_id: &str) -> Result<(), String> {
         let transaction = self.database.unchecked_transaction().map_err(database_error)?;
         [
-            "DELETE FROM parts WHERE mission IN (SELECT number FROM missions WHERE deployment = ?1)",
-            "DELETE FROM worktrees WHERE mission IN (SELECT number FROM missions WHERE deployment = ?1)",
+            "DELETE FROM parts WHERE mission IN (SELECT id FROM missions WHERE deployment = ?1)",
+            "DELETE FROM worktrees WHERE mission IN (SELECT id FROM missions WHERE deployment = ?1)",
             "DELETE FROM delivered_entries WHERE entry IN (SELECT id FROM entries WHERE deployment = ?1)",
             "DELETE FROM entries WHERE deployment = ?1",
             "DELETE FROM missions WHERE deployment = ?1",
@@ -246,39 +266,38 @@ impl Store {
         self.execute("UPDATE deployments SET closed_ms = ?2 WHERE id = ?1", params![deployment_id, closed_ms])
     }
 
-    pub fn next_mission_number(&self) -> Result<u32, String> {
-        self.database
-            .query_row("SELECT COALESCE(MAX(number), 0) + 1 FROM missions", [], |row| row.get(0))
-            .map_err(database_error)
+    pub fn add_mission(&self, mission: &MissionId, deployment_id: &str, title: &str, file: &str) -> Result<(), String> {
+        self.execute("INSERT INTO missions (id, deployment, title, file) VALUES (?1, ?2, ?3, ?4)", params![mission.as_str(), deployment_id, title, file])
     }
 
-    pub fn add_mission(&self, number: u32, deployment_id: &str, title: &str, file: &str) -> Result<(), String> {
-        self.execute("INSERT INTO missions (number, deployment, title, file) VALUES (?1, ?2, ?3, ?4)", params![number, deployment_id, title, file])
+    /// A deployment's mission IDs, oldest first, without working out where each stands.
+    pub fn mission_ids(&self, deployment_id: &str) -> Result<Vec<MissionId>, String> {
+        self.query_all("SELECT id FROM missions WHERE deployment = ?1 ORDER BY id", [deployment_id], |row| Ok(MissionId::new(row.get(0)?)))
     }
 
     /// A deployment's missions, each with where it stands from its entries.
     pub fn missions(&self, deployment_id: &str) -> Result<Vec<Mission>, String> {
         let deployment_entries = self.all_entries(deployment_id)?;
         let rows = self.query_all(
-            "SELECT number, title, file FROM missions WHERE deployment = ?1 ORDER BY number",
+            "SELECT id, title, file FROM missions WHERE deployment = ?1 ORDER BY id",
             [deployment_id],
-            |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
+            |row| Ok((MissionId::new(row.get(0)?), row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
         )?;
         Ok(rows
             .into_iter()
-            .map(|(number, title, file)| {
-                let mission_entries: Vec<Entry> = deployment_entries.iter().filter(|entry| entry.mission == Some(number)).cloned().collect();
+            .map(|(id, title, file)| {
+                let mission_entries: Vec<Entry> = deployment_entries.iter().filter(|entry| entry.mission.as_ref() == Some(&id)).cloned().collect();
                 let standing = mission_standing(&mission_entries);
-                Mission { number, deployment: deployment_id.to_string(), title, file, status: standing.status, holder: standing.holder }
+                Mission { id, deployment: deployment_id.to_string(), title, file, status: standing.status, holder: standing.holder }
             })
             .collect())
     }
 
-    pub fn mission(&self, deployment_id: &str, number: u32) -> Result<Mission, String> {
+    pub fn mission(&self, deployment_id: &str, mission_id: &MissionId) -> Result<Mission, String> {
         self.missions(deployment_id)?
             .into_iter()
-            .find(|mission| mission.number == number)
-            .ok_or_else(|| format!("this deployment has no mission {number}"))
+            .find(|mission| &mission.id == mission_id)
+            .ok_or_else(|| format!("this deployment has no mission {}", mission_id.tail()))
     }
 
     pub fn add_entry(&self, deployment_id: &str, author: &str, entry: &NewEntry) -> Result<Entry, String> {
@@ -325,7 +344,7 @@ impl Store {
     /// for a session on a mission, what an earlier session of the position
     /// left behind. Entries posted while the position had no session wait
     /// for the next one.
-    pub fn undelivered_entries(&self, deployment_id: &str, position: &str, mission: Option<u32>) -> Result<Vec<Entry>, String> {
+    pub fn undelivered_entries(&self, deployment_id: &str, position: &str, mission: Option<&MissionId>) -> Result<Vec<Entry>, String> {
         let addressed = self.query_all(
             &format!(
                 "SELECT {ENTRY_COLUMNS} FROM entries
@@ -343,8 +362,8 @@ impl Store {
         Ok(kept)
     }
 
-    fn is_stale(&self, entry: &Entry, position: &str, mission: Option<u32>) -> Result<bool, String> {
-        let is_another_missions = mission.is_some_and(|own| entry.mission.is_some_and(|other| other != own));
+    fn is_stale(&self, entry: &Entry, position: &str, mission: Option<&MissionId>) -> Result<bool, String> {
+        let is_another_missions = mission.is_some_and(|own| entry.mission.as_ref().is_some_and(|other| other != own));
         if is_another_missions {
             return Ok(true);
         }
@@ -361,7 +380,7 @@ impl Store {
         self.database
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM entries WHERE deployment = ?1 AND id > ?2 AND mission IS ?3 AND kind = ?4)",
-                params![entry.deployment, entry.id, entry.mission, EntryKind::Resumed.as_str()],
+                params![entry.deployment, entry.id, entry.mission.as_ref().map(MissionId::as_str), EntryKind::Resumed.as_str()],
                 |row| row.get(0),
             )
             .map_err(database_error)
@@ -408,55 +427,55 @@ impl Store {
         entry_ids.iter().try_for_each(|entry_id| self.execute("DELETE FROM delivered_entries WHERE entry = ?1", [entry_id]))
     }
 
-    pub fn worktree(&self, mission: u32) -> Result<Option<Worktree>, String> {
+    pub fn worktree(&self, mission: &MissionId) -> Result<Option<Worktree>, String> {
         self.database
             .query_row(
                 "SELECT path, branch, base, base_commit, is_removed FROM worktrees WHERE mission = ?1",
-                [mission],
+                [mission.as_str()],
                 worktree_from_row,
             )
             .optional()
             .map_err(database_error)
     }
 
-    pub fn add_worktree(&self, mission: u32, worktree: &Worktree) -> Result<(), String> {
+    pub fn add_worktree(&self, mission: &MissionId, worktree: &Worktree) -> Result<(), String> {
         self.execute(
             "INSERT INTO worktrees (mission, path, branch, base, base_commit) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![mission, worktree.path, worktree.branch, worktree.base, worktree.base_commit],
+            params![mission.as_str(), worktree.path, worktree.branch, worktree.base, worktree.base_commit],
         )
     }
 
-    pub fn mark_worktree_removed(&self, mission: u32) -> Result<(), String> {
-        self.execute("UPDATE worktrees SET is_removed = 1 WHERE mission = ?1", [mission])
+    pub fn mark_worktree_removed(&self, mission: &MissionId) -> Result<(), String> {
+        self.execute("UPDATE worktrees SET is_removed = 1 WHERE mission = ?1", [mission.as_str()])
     }
 
     pub fn add_part(&self, checkout: &PartCheckout) -> Result<(), String> {
         let part = &checkout.part;
         self.execute(
             "INSERT INTO parts (mission, number, brief, path, branch) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![part.mission, part.number, part.brief, checkout.path, checkout.branch],
+            params![part.mission.as_str(), part.number, part.brief, checkout.path, checkout.branch],
         )
     }
 
     /// A mission's parts, by number.
-    pub fn parts(&self, mission: u32) -> Result<Vec<PartCheckout>, String> {
+    pub fn parts(&self, mission: &MissionId) -> Result<Vec<PartCheckout>, String> {
         let mut statement = self
             .database
             .prepare("SELECT mission, number, brief, path, branch, is_merged FROM parts WHERE mission = ?1 ORDER BY number")
             .map_err(database_error)?;
-        let rows = statement.query_map([mission], part_from_row).map_err(database_error)?;
+        let rows = statement.query_map([mission.as_str()], part_from_row).map_err(database_error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(database_error)
     }
 
-    pub fn mark_part_merged(&self, mission: u32, number: u32) -> Result<(), String> {
-        self.execute("UPDATE parts SET is_merged = 1 WHERE mission = ?1 AND number = ?2", [mission, number])
+    pub fn mark_part_merged(&self, mission: &MissionId, number: u32) -> Result<(), String> {
+        self.execute("UPDATE parts SET is_merged = 1 WHERE mission = ?1 AND number = ?2", params![mission.as_str(), number])
     }
 
     /// A new session in a position replaces whatever was recorded there.
     pub fn record_running_session(&self, session: &RunningSession) -> Result<(), String> {
         self.execute(
             "INSERT OR REPLACE INTO running_sessions (deployment, position, mission, part, session_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![session.deployment, session.position, session.mission, session.part, session.session_id],
+            params![session.deployment, session.position, session.mission.as_ref().map(MissionId::as_str), session.part, session.session_id],
         )
     }
 
@@ -480,21 +499,21 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{constants::STOPPED_ON_REQUEST_REASON, session_lifecycle::ended_text};
+    use crate::{constants::STOPPED_ON_REQUEST_REASON, ids::test_mission_id, session_lifecycle::ended_text};
 
     #[test]
     fn parts_are_kept_by_mission_and_marked_merged() {
         let store = store_with_deployment();
-        store.add_mission(3, "r", "Pages", "/m/3.md").unwrap();
+        store.add_mission(&test_mission_id(3), "r", "Pages", "/m/3.md").unwrap();
         let checkout = |number: u32| PartCheckout {
-            part: Part { mission: 3, number, brief: format!("part {number}"), is_merged: false },
+            part: Part { mission: test_mission_id(3), number, brief: format!("part {number}"), is_merged: false },
             path: format!("/wt/3-part-{number}"),
             branch: format!("mission/3--part-{number}"),
         };
         store.add_part(&checkout(2)).unwrap();
         store.add_part(&checkout(1)).unwrap();
-        store.mark_part_merged(3, 2).unwrap();
-        let parts: Vec<(u32, bool)> = store.parts(3).unwrap().into_iter().map(|checkout| (checkout.part.number, checkout.part.is_merged)).collect();
+        store.mark_part_merged(&test_mission_id(3), 2).unwrap();
+        let parts: Vec<(u32, bool)> = store.parts(&test_mission_id(3)).unwrap().into_iter().map(|checkout| (checkout.part.number, checkout.part.is_merged)).collect();
         assert_eq!(parts, [(1, false), (2, true)]);
     }
 
@@ -503,8 +522,8 @@ mod tests {
         let store = store_with_deployment();
         let other = Deployment { id: "o".into(), name: "other".into(), folder: String::new(), pipeline: "feature".into(), started_ms: 2, closed_ms: None };
         store.add_deployment(&other).unwrap();
-        store.add_mission(1, "r", "Gone", "/m/1.md").unwrap();
-        store.add_mission(2, "o", "Kept", "/m/2.md").unwrap();
+        store.add_mission(&test_mission_id(1), "r", "Gone", "/m/1.md").unwrap();
+        store.add_mission(&test_mission_id(2), "o", "Kept", "/m/2.md").unwrap();
         store.add_entry("r", "admin", &note("gone")).unwrap();
         store.add_entry("o", "admin", &note("kept")).unwrap();
         assert!(store.delete_deployment("r").is_err(), "an open deployment's log stays");
@@ -557,20 +576,21 @@ mod tests {
         assert!(store.undelivered_entries("r", "reviewer", None).unwrap().is_empty());
     }
 
-    fn post(store: &Store, from: &str, kind: EntryKind, mission: Option<u32>, to: Option<&str>) -> Entry {
+    fn post(store: &Store, from: &str, kind: EntryKind, mission_seed: Option<u32>, to: Option<&str>) -> Entry {
+        let mission = mission_seed.map(|seed| test_mission_id(seed).into());
         store.add_entry("r", from, &NewEntry { kind, mission, to: to.map(String::from), ..note("n") }).unwrap()
     }
 
-    fn start(store: &Store, position: &str, mission: u32) {
-        post(store, position, EntryKind::SessionStarted, Some(mission), None);
+    fn start(store: &Store, position: &str, mission_seed: u32) {
+        post(store, position, EntryKind::SessionStarted, Some(mission_seed), None);
     }
 
-    fn end(store: &Store, position: &str, mission: u32) {
-        post(store, "legion", EntryKind::SessionEnded, Some(mission), Some(position));
+    fn end(store: &Store, position: &str, mission_seed: u32) {
+        post(store, "legion", EntryKind::SessionEnded, Some(mission_seed), Some(position));
     }
 
-    fn end_because(store: &Store, position: &str, mission: u32, reason: &str) {
-        let ended = NewEntry { kind: EntryKind::SessionEnded, mission: Some(mission), to: Some(position.into()), ..note(&ended_text(position, Some(reason), "")) };
+    fn end_because(store: &Store, position: &str, mission_seed: u32, reason: &str) {
+        let ended = NewEntry { kind: EntryKind::SessionEnded, mission: Some(test_mission_id(mission_seed).into()), to: Some(position.into()), ..note(&ended_text(position, Some(reason), "")) };
         store.add_entry("r", "legion", &ended).unwrap();
     }
 
@@ -578,8 +598,8 @@ mod tests {
         entries.into_iter().map(|entry| entry.id).collect()
     }
 
-    fn waiting(store: &Store, position: &str, mission: Option<u32>) -> Vec<i64> {
-        ids_of(store.undelivered_entries("r", position, mission).unwrap())
+    fn waiting(store: &Store, position: &str, mission_seed: Option<u32>) -> Vec<i64> {
+        ids_of(store.undelivered_entries("r", position, mission_seed.map(test_mission_id).as_ref()).unwrap())
     }
 
     // Claude's add-on and OpenCode's push both read through `undelivered_entries`.
@@ -668,8 +688,9 @@ mod tests {
     fn an_end_logged_before_ends_named_their_position_still_counts() {
         let store = store_with_deployment();
         start(&store, "shipper", 57);
-        store.add_entry("r", "legion", &NewEntry { kind: EntryKind::SessionEnded, mission: Some(57), to: None, ..note("shipper's session stopped (stopped on request)") }).unwrap();
-        store.add_entry("r", "legion", &NewEntry { kind: EntryKind::SessionEnded, mission: Some(57), to: None, ..note("shipper-2's session ended (exit status 1)") }).unwrap();
+        let on_57 = Some(String::from(test_mission_id(57)));
+        store.add_entry("r", "legion", &NewEntry { kind: EntryKind::SessionEnded, mission: on_57.clone(), to: None, ..note("shipper's session stopped (stopped on request)") }).unwrap();
+        store.add_entry("r", "legion", &NewEntry { kind: EntryKind::SessionEnded, mission: on_57, to: None, ..note("shipper-2's session ended (exit status 1)") }).unwrap();
         let sent_while_idle = post(&store, "commander", EntryKind::Message, Some(58), Some("shipper"));
         start(&store, "shipper", 58);
         assert_eq!(waiting(&store, "shipper", Some(58)), vec![sent_while_idle.id]);
@@ -707,20 +728,20 @@ mod tests {
     }
 
     #[test]
-    fn missions_are_numbered_and_tracked() {
+    fn missions_are_tracked_by_id_in_the_order_they_were_made() {
         let store = store_with_deployment();
-        assert_eq!(store.next_mission_number().unwrap(), 1);
-        store.add_mission(1, "r", "Do it", "/m/0001-do-it.md").unwrap();
-        assert_eq!(store.next_mission_number().unwrap(), 2);
-        let started = NewEntry { kind: EntryKind::SessionStarted, mission: Some(1), ..note("go") };
+        store.add_mission(&test_mission_id(2), "r", "Then this", "/m/2.md").unwrap();
+        store.add_mission(&test_mission_id(1), "r", "Do it", "/m/1.md").unwrap();
+        let started = NewEntry { kind: EntryKind::SessionStarted, mission: Some(test_mission_id(1).into()), ..note("go") };
         store.add_entry("r", "builder", &started).unwrap();
-        let mission = store.mission("r", 1).unwrap();
+        let mission = store.mission("r", &test_mission_id(1)).unwrap();
         assert_eq!(mission.holder.as_deref(), Some("builder"));
-        assert!(store.mission("r", 9).is_err());
+        assert!(store.mission("r", &test_mission_id(9)).is_err());
+        assert_eq!(store.mission_ids("r").unwrap(), [test_mission_id(1), test_mission_id(2)]);
     }
 
     fn running(position: &str, session_id: &str) -> RunningSession {
-        RunningSession { deployment: "r".into(), position: position.into(), mission: Some(2), part: None, session_id: session_id.into() }
+        RunningSession { deployment: "r".into(), position: position.into(), mission: Some(test_mission_id(2)), part: None, session_id: session_id.into() }
     }
 
     #[test]

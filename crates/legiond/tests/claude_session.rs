@@ -12,7 +12,8 @@ async fn claude_starts_as_before() {
     let mut legion = ThrowawayLegion::start("claude").await;
     legion.set_up_folder().await;
     let deployment = legion.start_operator_on_a_mission().await;
-    let launch = legion.normalized(&legion.record_of(OPERATOR), &deployment);
+    let mission = legion.first_mission(&deployment).await;
+    let launch = legion.normalized(&legion.record_of(OPERATOR), &deployment, &mission);
     if launch != GOLDEN.trim_end() {
         let path = std::env::temp_dir().join("claude_operator_launch.txt");
         std::fs::write(&path, &launch).unwrap();

@@ -11,7 +11,7 @@ use std::{
 };
 
 use common::{argument_after, opencode_like_template, serve_opencode, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Command, EntryKind, NewEntry, Reply};
+use legion_proto::{Command, EntryKind, MissionId, NewEntry, Reply};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -25,14 +25,16 @@ const SETTLE: Duration = Duration::from_secs(3);
 struct Pair {
     legion: ThrowawayLegion,
     deployment: String,
+    /// Oldest first.
+    missions: Vec<MissionId>,
 }
 
-fn entry(kind: EntryKind, mission: u32, text: &str) -> NewEntry {
+fn entry(kind: EntryKind, mission: String, text: &str) -> NewEntry {
     NewEntry { kind, mission: Some(mission), to: None, text: text.into(), answers: None }
 }
 
 impl Pair {
-    /// A deployment with missions 1 and 2, and room for two copies of the operator.
+    /// A deployment with two missions, and room for two copies of the operator.
     async fn start(name: &str, model: Option<&str>) -> Pair {
         let mut legion = ThrowawayLegion::start(name).await;
         legion.set_up_folder().await;
@@ -48,12 +50,19 @@ impl Pair {
         legion.send(Command::OperatorSet { folder, name: OPERATOR.into(), limit: Some(2), model: model.map(String::from), permission_mode: None }).await;
         let deployment = legion.start_deployment_with_a_mission().await;
         legion.send(Command::MissionAdd { deployment: deployment.clone(), title: "second".into(), body: "Say echo.".into() }).await;
-        Pair { legion, deployment }
+        let Reply::Missions { missions } = legion.send(Command::MissionList { deployment: deployment.clone() }).await else { panic!("no missions") };
+        let missions = missions.into_iter().map(|mission| mission.id).collect();
+        Pair { legion, deployment, missions }
+    }
+
+    /// The first or second mission, by its tail as an operator names it.
+    fn mission(&self, ordinal: usize) -> String {
+        self.missions[ordinal - 1].tail().to_string()
     }
 
     /// Starts a copy on the mission and says which position it got.
-    async fn start_on(&mut self, mission: u32) -> String {
-        let command = Command::SessionStart { deployment: self.deployment.clone(), operator: OPERATOR.into(), mission: Some(mission), part: None };
+    async fn start_on(&mut self, ordinal: usize) -> String {
+        let command = Command::SessionStart { deployment: self.deployment.clone(), operator: OPERATOR.into(), mission: Some(self.mission(ordinal)), part: None };
         let Reply::Session { session } = self.legion.send(command).await else { panic!("no session") };
         session.position
     }
@@ -82,11 +91,11 @@ impl Pair {
         let first = self.start_on(1).await;
         let second = self.start_on(2).await;
         assert_ne!(first, second, "two copies");
-        self.post(entry(EntryKind::Paused, 1, NOTE_ON_57)).await;
-        self.post(entry(EntryKind::Paused, 2, NOTE_ON_58)).await;
+        self.post(entry(EntryKind::Paused, self.mission(1), NOTE_ON_57)).await;
+        self.post(entry(EntryKind::Paused, self.mission(2), NOTE_ON_58)).await;
         self.stop(&first).await;
         self.stop(&second).await;
-        self.post(entry(EntryKind::Resumed, 1, "go on")).await;
+        self.post(entry(EntryKind::Resumed, self.mission(1), "go on")).await;
         [&first, &second].iter().for_each(|position| {
             let _ = fs::remove_file(self.legion.out.join(format!("{position}.txt")));
         });
@@ -121,7 +130,7 @@ async fn a_claude_session_gets_no_stale_or_other_mission_pause_note() {
         assert!(inbox.starts_with("HTTP/1.1 204"), "nothing stale or another mission's: {inbox}");
     }
 
-    pair.post(NewEntry { to: Some(second.clone()), ..entry(EntryKind::Message, 2, LATER_MESSAGE) }).await;
+    pair.post(NewEntry { to: Some(second.clone()), ..entry(EntryKind::Message, pair.mission(2), LATER_MESSAGE) }).await;
     let inbox = claude_inbox(&socket, &second_session).await;
     assert!(inbox.contains(LATER_MESSAGE) && !inbox.contains("pause note"), "a later message still arrives: {inbox}");
 }
@@ -145,7 +154,7 @@ async fn an_opencode_session_gets_no_stale_or_other_mission_pause_note() {
     let (first, second) = pair.pause_stop_resume_start().await;
     let (first_prompts, second_prompts) = (serve_for(&pair.legion, &first), serve_for(&pair.legion, &second));
 
-    pair.post(NewEntry { to: Some(second.clone()), ..entry(EntryKind::Message, 2, LATER_MESSAGE) }).await;
+    pair.post(NewEntry { to: Some(second.clone()), ..entry(EntryKind::Message, pair.mission(2), LATER_MESSAGE) }).await;
     wait_for(|| mentions(&second_prompts, LATER_MESSAGE).then_some(()));
     std::thread::sleep(SETTLE);
     for prompts in [&first_prompts, &second_prompts] {

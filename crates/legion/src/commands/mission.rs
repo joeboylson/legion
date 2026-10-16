@@ -15,7 +15,8 @@ pub struct MissionInputs {
     pub title: Option<String>,
     pub text: Option<String>,
     pub file: Option<String>,
-    pub number: Option<u32>,
+    /// The mission's ID, or enough of its end to pick it out.
+    pub mission: Option<String>,
     pub watch: bool,
 }
 
@@ -41,11 +42,15 @@ async fn missions(ctx: &mut Context, deployment: &Deployment) -> Result<Vec<Miss
     }
 }
 
-fn mission_items(missions: &[Mission], wanted: impl Fn(&Mission) -> bool) -> Vec<Item<u32>> {
-    missions.iter().filter(|mission| wanted(mission)).map(|mission| item(mission.number, format!("#{} {}", mission.number, mission.title), format!("{:?}", mission.status).to_lowercase())).collect()
+fn mission_items(missions: &[Mission], wanted: impl Fn(&Mission) -> bool) -> Vec<Item<String>> {
+    missions
+        .iter()
+        .filter(|mission| wanted(mission))
+        .map(|mission| item(mission.id.as_str().to_string(), format!("#{} {}", mission.id.tail(), mission.title), format!("{:?}", mission.status).to_lowercase()))
+        .collect()
 }
 
-async fn post(ctx: &mut Context, deployment: &Deployment, kind: EntryKind, mission: u32, text: String) -> Result<(), String> {
+async fn post(ctx: &mut Context, deployment: &Deployment, kind: EntryKind, mission: String, text: String) -> Result<(), String> {
     let entry = NewEntry { kind, mission: Some(mission), to: None, text, answers: None };
     show(&ctx.send(Command::Post { deployment: deployment.id.clone(), entry }).await?);
     Ok(())
@@ -58,8 +63,8 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
         let title = ctx.ask.text(inputs.title, "Mission title", "Autumn rain haiku", "--title")?;
         let body = ctx.ask.long_text(inputs.text, inputs.file, "What should it get done?", "Details, links, and what done looks like.")?;
         let Reply::Missions { missions: added } = ctx.send(Command::MissionAdd { deployment: deployment.id.clone(), title, body }).await? else { return Err("unexpected reply".into()) };
-        let number = added.first().map(|mission| format!("#{} ", mission.number)).unwrap_or_default();
-        ctx.ask.outro(&format!("Added mission {number}to {}. `{NAME} status --watch` shows how it's going.", deployment.name));
+        let added_tail = added.first().map(|mission| format!("#{} ", mission.id.tail())).unwrap_or_default();
+        ctx.ask.outro(&format!("Added mission {added_tail}to {}. `{NAME} status --watch` shows how it's going.", deployment.name));
         return Ok(());
     }
     let deployment = ctx.deployment().await?;
@@ -78,16 +83,16 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
             }
         }
         MissionAction::Read => {
-            let number = ctx.ask.pick(inputs.number, "Which mission?", mission_items(&all, |_| true), "--number", &empty)?;
+            let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, |_| true), "--mission", &empty)?;
             if !inputs.watch {
-                show(&ctx.send(Command::MissionRead { deployment: deployment.id, mission: number }).await?);
+                show(&ctx.send(Command::MissionRead { deployment: deployment.id, mission: mission_key }).await?);
                 return Ok(());
             }
             // Watched, it shows where it stands and each step so far, as they come.
             let live = start(true, ctx.ask.is_interactive())?;
             loop {
-                let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: number }).await? else { return Err("unexpected reply".into()) };
-                let filter = LogFilter { mission: Some(number), ..Default::default() };
+                let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: mission_key.clone() }).await? else { return Err("unexpected reply".into()) };
+                let filter = LogFilter { mission: Some(mission.id.as_str().into()), ..Default::default() };
                 let Reply::Entries { entries } = ctx.send(Command::Log { deployment: deployment.id.clone(), filter }).await? else { return Err("unexpected reply".into()) };
                 if !present(live.as_ref(), &mission_view(&mission, &entries))? {
                     return Ok(());
@@ -96,25 +101,25 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
         }
         MissionAction::Pause => {
             let is_going = |mission: &Mission| matches!(mission.status, MissionStatus::Started | MissionStatus::HandedOff | MissionStatus::Blocked);
-            let number = ctx.ask.pick(inputs.number, "Which mission?", mission_items(&all, is_going), "--number", "no mission is in progress")?;
+            let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, is_going), "--mission", "no mission is in progress")?;
             let why = ctx.ask.long_text(inputs.text, inputs.file, "Why pause it?", "Waiting on the design review.")?;
-            post(ctx, &deployment, EntryKind::Paused, number, why).await
+            post(ctx, &deployment, EntryKind::Paused, mission_key, why).await
         }
         MissionAction::Resume => {
-            let number = ctx.ask.pick(inputs.number, "Which mission?", mission_items(&all, |mission| mission.status == MissionStatus::Paused), "--number", "no mission is paused")?;
+            let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, |mission| mission.status == MissionStatus::Paused), "--mission", "no mission is paused")?;
             let note = ctx.ask.long_text(inputs.text, inputs.file, "Anything to tell whoever picks it up?", "The review is done: go ahead.")?;
-            post(ctx, &deployment, EntryKind::Resumed, number, note).await
+            post(ctx, &deployment, EntryKind::Resumed, mission_key, note).await
         }
         MissionAction::Done => {
             let not_done = |mission: &Mission| mission.status != MissionStatus::Done;
-            let number = ctx.ask.pick(inputs.number, "Which mission?", mission_items(&all, not_done), "--number", "every mission is done already")?;
+            let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, not_done), "--mission", "every mission is done already")?;
             let why = ctx.ask.long_text(inputs.text, inputs.file, "Why is it done?", "The checker handed off to done and it was missed.")?;
-            show(&ctx.send(Command::MissionMarkDone { deployment: deployment.id, mission: number, why }).await?);
+            show(&ctx.send(Command::MissionMarkDone { deployment: deployment.id, mission: mission_key, why }).await?);
             Ok(())
         }
         MissionAction::Finish => {
-            let number = ctx.ask.pick(inputs.number, "Which mission?", mission_items(&all, |mission| mission.status == MissionStatus::Done), "--number", "no mission is done yet")?;
-            show(&ctx.send(Command::MissionFinish { deployment: deployment.id, mission: number }).await?);
+            let mission_key = ctx.ask.pick(inputs.mission, "Which mission?", mission_items(&all, |mission| mission.status == MissionStatus::Done), "--mission", "no mission is done yet")?;
+            show(&ctx.send(Command::MissionFinish { deployment: deployment.id, mission: mission_key }).await?);
             Ok(())
         }
     }

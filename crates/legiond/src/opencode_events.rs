@@ -10,7 +10,7 @@ use std::{
 use http_body_util::BodyExt;
 use hyper::Method;
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
-use legion_proto::{EntryKind, NewEntry};
+use legion_proto::{EntryKind, MissionId, NewEntry};
 use tokio::task::JoinHandle;
 
 use crate::{
@@ -52,15 +52,15 @@ async fn read_stream(server: &OpenCodeServer, steps: &mut Steps, on_line: &impl 
 
 impl Daemon {
     /// Where a session's lines go now: its deployment, position and mission as they stand.
-    fn step_entry_target(&self, session_id: &str) -> Option<(String, String, Option<u32>)> {
+    fn step_entry_target(&self, session_id: &str) -> Option<(String, String, Option<MissionId>)> {
         let state = self.state.lock().unwrap();
         let session = state.sessions.get(session_id)?;
-        Some((session.deployment.clone(), session.position.clone(), session.mission))
+        Some((session.deployment.clone(), session.position.clone(), session.mission.clone()))
     }
 
     fn log_step(&self, session_id: &str, line: String) {
         let Some((deployment, position, mission)) = self.step_entry_target(session_id) else { return };
-        let entry = NewEntry { kind: EntryKind::Activity, mission, to: None, text: line, answers: None };
+        let entry = NewEntry { kind: EntryKind::Activity, mission: mission.map(String::from), to: None, text: line, answers: None };
         if let Err(error) = self.post_entry(&deployment, &position, entry) {
             eprintln!("{}d: {error}", legion_proto::LEGION);
         }

@@ -104,8 +104,9 @@ pub enum Top {
         /// The same, from a file.
         #[arg(long)]
         file: Option<String>,
+        /// The mission's ID, or enough of its end to pick it out, as Legion shows it.
         #[arg(long)]
-        number: Option<u32>,
+        mission: Option<String>,
         /// Keep it on screen, updated every 2 seconds: the list, or one mission's way through its statuses.
         #[arg(long)]
         watch: bool,
@@ -147,8 +148,9 @@ pub enum Top {
         /// Keep showing new entries as they land.
         #[arg(long)]
         watch: bool,
+        /// Only this mission's entries, by its ID or enough of its end to pick it out.
         #[arg(long)]
-        mission: Option<u32>,
+        mission: Option<String>,
         /// Entries from or to this position.
         #[arg(long)]
         position: Option<String>,

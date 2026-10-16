@@ -21,7 +21,7 @@ const entry = (overrides: Partial<Entry>): Entry => ({
 
 describe('sessionStatus', () => {
   it('shows the model, how full the conversation is, then the activity', () => {
-    const session = { deployment: 'd1', position: 'builder', mission: 8, activity: 'busy', can_see_state: true, detail: null, is_stuck_starting: false, model: 'claude-sonnet-5-5', context_percent: 55, part: null } as const
+    const session = { deployment: 'd1', position: 'builder', mission: '01JA2B3C4D5E6F7G8H9JBNCD08', activity: 'busy', can_see_state: true, detail: null, is_stuck_starting: false, model: 'claude-sonnet-5-5', context_percent: 55, part: null } as const
     expect(sessionStatus(session)).toBe('sonnet · 55% · working')
     expect(sessionStatus({ ...session, model: null, context_percent: null })).toBe('working')
     expect(sessionStatus({ ...session, activity: 'unreachable' })).toBe("sonnet · 55% · can't reach its server")
@@ -30,9 +30,9 @@ describe('sessionStatus', () => {
 
 describe('workLabel', () => {
   it('names the mission, and the part when there is one', () => {
-    const session = { deployment: 'd1', position: 'builder-2', mission: 12, activity: 'busy', can_see_state: true, detail: null, is_stuck_starting: false, model: null, context_percent: null, part: null } as const
-    expect(workLabel(session)).toBe('m12')
-    expect(workLabel({ ...session, part: 2 })).toBe('m12 · part 2')
+    const session = { deployment: 'd1', position: 'builder-2', mission: '01JA2B3C4D5E6F7G8H9JBNCD12', activity: 'busy', can_see_state: true, detail: null, is_stuck_starting: false, model: null, context_percent: null, part: null } as const
+    expect(workLabel(session)).toBe('mBNCD12')
+    expect(workLabel({ ...session, part: 2 })).toBe('mBNCD12 · part 2')
     expect(workLabel({ ...session, mission: null })).toBeUndefined()
   })
 })

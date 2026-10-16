@@ -81,6 +81,8 @@ pub const CHANNEL_LOG_FILE_NAME: &str = "channel-log.jsonl";
 pub const CHANNEL_HOLDS_FILE_NAME: &str = "channel-holds.json";
 /// How often each folder's .legion/ setup is checked for edits.
 pub const SETUP_WATCH_INTERVAL: Duration = Duration::from_secs(2);
+/// How often each deployment's control adapters are looked at for new work.
+pub const CONTROL_ADAPTERS_INTERVAL: Duration = Duration::from_secs(2);
 pub const WAITING_SESSIONS_CHECK_INTERVAL: Duration = Duration::from_secs(15);
 /// A session whose add-on hasn't reported by now is likely stuck on a
 /// question shown before the add-on loads, such as whether to trust the folder.

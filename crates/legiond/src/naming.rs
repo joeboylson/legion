@@ -1,5 +1,7 @@
 //! How legiond names deployments, positions and missions.
 
+use legion_proto::MissionId;
+
 use crate::constants::MISSION_SLUG_MAX_LENGTH;
 
 /// A mission's title as a file and branch name: "Add a hello file" → "add-a-hello-file".
@@ -11,6 +13,12 @@ pub fn mission_slug(title: &str) -> String {
         .collect();
     let joined_words = dashed.split('-').filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
     joined_words.chars().take(MISSION_SLUG_MAX_LENGTH).collect()
+}
+
+/// A mission's checkout folder and, after `mission/`, its branch: its ID's
+/// tail, lowercase like the rest of a branch name, and its title.
+pub fn mission_checkout_name(mission: &MissionId, title: &str) -> String {
+    format!("{}-{}", mission.tail().to_lowercase(), mission_slug(title))
 }
 
 /// The operator a position belongs to: builder-2 is a copy of builder.
@@ -66,6 +74,14 @@ pub fn idle_copy_to_free(candidates: &[String], running: &[(String, bool)]) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
+
+    #[test]
+    fn a_missions_checkout_is_named_by_its_tail_and_title() {
+        let mission = MissionId::new("01JA2B3C4D5E6F7G8H9JBNCD7Q".into());
+        assert_eq!(mission_checkout_name(&mission, "Add a hello file"), "bncd7q-add-a-hello-file");
+        assert_eq!(mission_checkout_name(&test_mission_id(12), "Print page"), "000012-print-page");
+    }
 
     #[test]
     fn an_idle_copy_makes_room_only_when_every_copy_is_taken() {

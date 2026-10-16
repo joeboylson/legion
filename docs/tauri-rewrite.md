@@ -342,10 +342,10 @@ event, such as "builder: done, changed `src/main.ts`." Entries are only ever
 added, never changed or removed. Only Legion writes to the log; operators
 add entries through a tool. The app shows each entry as it lands.
 
-An entry about a mission carries that mission's number. A mission's history
+An entry about a mission carries that mission's ID. A mission's history
 is the deployment log narrowed to those entries; there is no separate mission log.
 Entries for the whole deployment, like decisions or the end-of-day handoff, carry
-no mission number. This replaces today's `log.md`.
+no mission ID. This replaces today's `log.md`.
 
 Messages between operators are deployment log entries too, not separate inboxes.
 A handoff like "builder → reviewer: ready for review" is one entry, and the

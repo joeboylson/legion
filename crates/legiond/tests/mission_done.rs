@@ -24,7 +24,7 @@ fn git(folder: &std::path::Path, arguments: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// A deployment whose mission 1 has an operator's commit on its branch.
+/// A deployment whose one mission has an operator's commit on its branch.
 async fn mission_with_a_commit(name: &str) -> (ThrowawayLegion, String) {
     let mut legion = ThrowawayLegion::start(name).await;
     legion.set_up_folder().await;
@@ -38,7 +38,8 @@ async fn mission_with_a_commit(name: &str) -> (ThrowawayLegion, String) {
 }
 
 async fn status_of(legion: &mut ThrowawayLegion, deployment: &str) -> MissionStatus {
-    let Reply::Mission { mission, .. } = legion.send(Command::MissionRead { deployment: deployment.into(), mission: 1 }).await else { panic!("no mission") };
+    let key = legion.first_mission(deployment).await.tail().to_string();
+    let Reply::Mission { mission, .. } = legion.send(Command::MissionRead { deployment: deployment.into(), mission: key }).await else { panic!("no mission") };
     mission.status
 }
 
@@ -47,7 +48,7 @@ fn has_landed(legion: &ThrowawayLegion) -> bool {
 }
 
 async fn entries(legion: &mut ThrowawayLegion, deployment: &str) -> Vec<legion_proto::Entry> {
-    let filter = LogFilter { mission: Some(1), ..Default::default() };
+    let filter = LogFilter { mission: Some(legion.first_mission(deployment).await.into()), ..Default::default() };
     let Reply::Entries { entries } = legion.send(Command::Log { deployment: deployment.into(), filter }).await else { panic!("no log") };
     entries
 }
@@ -55,20 +56,22 @@ async fn entries(legion: &mut ThrowawayLegion, deployment: &str) -> Vec<legion_p
 #[tokio::test]
 async fn a_handoff_to_done_marks_it_done_and_the_finish_lands_it() {
     let (mut legion, deployment) = mission_with_a_commit("handoff-done").await;
-    let arguments = json!({ "mission": 1, "next": "done", "note": "all checks passed" });
+    let mission = legion.first_mission(&deployment).await;
+    let arguments = json!({ "mission": mission.tail(), "next": "done", "note": "all checks passed" });
     legion.send(command_for_tool_call("handoff", &arguments, &deployment, OPERATOR_POSITION).unwrap()).await;
     assert_eq!(status_of(&mut legion, &deployment).await, MissionStatus::Done);
     let done = entries(&mut legion, &deployment).await.into_iter().find(|entry| entry.kind == EntryKind::Done).unwrap();
     assert_eq!(done.text, "all checks passed");
     assert!(!has_landed(&legion));
-    legion.send(Command::MissionFinish { deployment, mission: 1 }).await;
+    legion.send(Command::MissionFinish { deployment, mission: mission.into() }).await;
     assert!(has_landed(&legion));
 }
 
 #[tokio::test]
 async fn the_commanders_mark_done_tool_lands_the_mission() {
     let (mut legion, deployment) = mission_with_a_commit("tool-done").await;
-    let arguments = json!({ "mission": 1, "why": "the checker handed off to done" });
+    let mission = legion.first_mission(&deployment).await;
+    let arguments = json!({ "mission": mission.tail().to_lowercase(), "why": "the checker handed off to done" });
     legion.send(command_for_tool_call("mark_done", &arguments, &deployment, COMMANDER).unwrap()).await;
     assert_eq!(status_of(&mut legion, &deployment).await, MissionStatus::Done);
     assert!(has_landed(&legion));
@@ -77,7 +80,8 @@ async fn the_commanders_mark_done_tool_lands_the_mission() {
 #[tokio::test]
 async fn the_admins_mark_done_lands_the_mission_and_logs_who_and_why() {
     let (mut legion, deployment) = mission_with_a_commit("admin-done").await;
-    legion.send(Command::MissionMarkDone { deployment: deployment.clone(), mission: 1, why: "operator forgot".into() }).await;
+    let mission = legion.first_mission(&deployment).await;
+    legion.send(Command::MissionMarkDone { deployment: deployment.clone(), mission: mission.into(), why: "operator forgot".into() }).await;
     assert!(has_landed(&legion));
     let marked = entries(&mut legion, &deployment).await.into_iter().find(|entry| entry.kind == EntryKind::Done).unwrap();
     assert_eq!((marked.from.as_str(), marked.text.as_str()), (legion_proto::HUMAN, "marked done by admin: operator forgot"));
@@ -86,8 +90,9 @@ async fn the_admins_mark_done_lands_the_mission_and_logs_who_and_why() {
 #[tokio::test]
 async fn marking_a_done_mission_done_again_is_refused() {
     let (mut legion, deployment) = mission_with_a_commit("twice-done").await;
-    legion.send(Command::MissionMarkDone { deployment: deployment.clone(), mission: 1, why: "first".into() }).await;
-    let again = legion.client.ask(Command::MissionMarkDone { deployment, mission: 1, why: "second".into() }).await;
+    let mission = legion.first_mission(&deployment).await.tail().to_string();
+    legion.send(Command::MissionMarkDone { deployment: deployment.clone(), mission: mission.clone(), why: "first".into() }).await;
+    let again = legion.client.ask(Command::MissionMarkDone { deployment, mission, why: "second".into() }).await;
     assert!(again.unwrap_err().contains("already done"));
 }
 

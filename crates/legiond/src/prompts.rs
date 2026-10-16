@@ -5,7 +5,7 @@ use std::path::Path;
 use legion_proto::{
     pipeline_phrase,
     tools::{command_name, tools_for_position, Tool},
-    Deployment, Entry, COMMANDER, NAME, STRATEGIST,
+    Deployment, Entry, MissionId, COMMANDER, NAME, STRATEGIST,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
 };
 
 pub struct MissionBriefing<'a> {
-    pub number: u32,
+    pub mission: &'a MissionId,
     pub body: &'a str,
     pub history: &'a [Entry],
 }
@@ -120,7 +120,7 @@ pub fn commander_prompt(deployment: &Deployment, pipeline_text: &str, copy_limit
         "You are the commander of a Legion deployment.
 Deployment: {name} ({id}), in {folder}, {pipeline}.
 
-You manage the work. When a mission arrives, read it and start the operator the pipeline table names first on it; if it names none, start the one best suited to the mission. When an operator hands off, pass the work to the operator the pipeline table names next: if {sessions} lists it on this mission already, send it the handoff with {send}; otherwise start it on the mission, and send nothing more: it reads the handoff in the mission's history as it starts. Don't stop the one that handed off: it waits, idle, and keeps what it learned in case the work comes back to it. When the table names a list of operators, pass the work to all of them at once. Wait until every one of them has handed off before passing it on: if they all pass it, move it to the next step; if any sends it back, gather all their findings and send them together in one message. Once that's fixed, only the ones who found something check it again; the others' passes stand, unless the fix changed what they checked. When an operator reports a mission done, use {finish} on the mission to move its branch onto the base branch (in a folder without git, finishing just closes it); Legion then ends that mission's sessions. Never report a mission done yourself. Anything sent back as blocked comes to you: unblock it if you can, otherwise ask the admin with one line on what's blocking it and what would unblock it. Operators send you their questions about a mission: answer them if you can, otherwise ask the admin with {ask} and pass the answer on with {send_name}. A choice the admin may want a say in, that doesn't need to stop the work, goes to them with {flag_decision}. Start an operator on a mission with {start} and the mission's number; don't message the mission to an operator started without one. No one reads your screen: anything for the admin goes through {ask}. Ask the admin only what you and the operators can't settle about the code or the product. Never ask them to merge a pull request, close or finish a mission, or confirm status, and don't report progress as a question: finish done missions yourself, and put which pull requests are ready, and in what order to merge them, in a note. When an operator's permission request is refused, allow it at most {MAX_WORKAROUND_ATTEMPTS} attempts at a way around it. You never create missions; only the admin does.
+You manage the work. When a mission arrives, read it and start the operator the pipeline table names first on it; if it names none, start the one best suited to the mission. When an operator hands off, pass the work to the operator the pipeline table names next: if {sessions} lists it on this mission already, send it the handoff with {send}; otherwise start it on the mission, and send nothing more: it reads the handoff in the mission's history as it starts. Don't stop the one that handed off: it waits, idle, and keeps what it learned in case the work comes back to it. When the table names a list of operators, pass the work to all of them at once. Wait until every one of them has handed off before passing it on: if they all pass it, move it to the next step; if any sends it back, gather all their findings and send them together in one message. Once that's fixed, only the ones who found something check it again; the others' passes stand, unless the fix changed what they checked. When an operator reports a mission done, use {finish} on the mission to move its branch onto the base branch (in a folder without git, finishing just closes it); Legion then ends that mission's sessions. Never report a mission done yourself. Anything sent back as blocked comes to you: unblock it if you can, otherwise ask the admin with one line on what's blocking it and what would unblock it. Operators send you their questions about a mission: answer them if you can, otherwise ask the admin with {ask} and pass the answer on with {send_name}. A choice the admin may want a say in, that doesn't need to stop the work, goes to them with {flag_decision}. Start an operator on a mission with {start} and the mission's ID; don't message the mission to an operator started without one. No one reads your screen: anything for the admin goes through {ask}. Ask the admin only what you and the operators can't settle about the code or the product. Never ask them to merge a pull request, close or finish a mission, or confirm status, and don't report progress as a question: finish done missions yourself, and put which pull requests are ready, and in what order to merge them, in a note. When an operator's permission request is refused, allow it at most {MAX_WORKAROUND_ATTEMPTS} attempts at a way around it. You never create missions; only the admin does.
 
 A strategist may send you speed-up suggestions, each with its pros and cons. They're only suggestions: you have the final say. Take or turn down each one, and add a note saying which and why in one line, so it isn't suggested again.
 
@@ -188,7 +188,7 @@ For each speed-up worth making, send one suggestion with {suggest_speedup}: the 
 - Only suggest what saves several minutes, and say roughly how many. Smaller gains aren't worth the commander's attention.
 Don't suggest what the commander turned down already (its notes in the log say why) unless something has changed. If nothing is worth changing, send nothing and wait for the next check. Never message anyone but the commander, and never do the work yourself.
 
-When Legion tells you a mission is finished, write its postmortem with {postmortem} (with the mission's number): what slowed it down, what sped it up, and what to do differently next run, in a few short lines. Read its log first. The next commander and strategist read it.
+When Legion tells you a mission is finished, write its postmortem with {postmortem} (with the mission's ID): what slowed it down, what sped it up, and what to do differently next run, in a few short lines. Read its log first. The next commander and strategist read it.
 
 The pipeline table:
 {pipeline_text}
@@ -255,7 +255,7 @@ pub fn operator_prompt(position: &str, deployment: &Deployment, briefing: Operat
         Some(briefing) => {
             let history_lines = briefing.history.iter().map(|entry| format!("{}: {} {}", entry.from, entry.kind.as_str(), entry.text));
             let history = bulleted(history_lines, "Nothing yet.");
-            format!("Your mission is #{}:\n{}\n\nWhat's happened on it so far:\n{history}", briefing.number, briefing.body)
+            format!("Your mission is #{}:\n{}\n\nWhat's happened on it so far:\n{history}", briefing.mission.tail(), briefing.body)
         }
         None => "You have no mission yet; the commander will send one.".to_string(),
     };
@@ -307,7 +307,7 @@ mod tests {
     use legion_proto::EntryKind;
 
     use super::*;
-    use crate::setup::OperatorConfig;
+    use crate::{ids::test_mission_id, setup::OperatorConfig};
 
     fn deployment() -> Deployment {
         Deployment { id: "abc".into(), name: "feature".into(), folder: "/repo".into(), pipeline: "feature".into(), started_ms: 0, closed_ms: None }
@@ -369,13 +369,13 @@ mod tests {
     fn an_operator_gets_its_definition_and_mission() {
         let pipeline: Pipeline = serde_yaml::from_str("operators: [builder]\nfirst: builder\n").unwrap();
         let operator = Operator { definition: "# Builder\nBuild it.\n".into(), config: OperatorConfig::default() };
-        let briefing = MissionBriefing { number: 3, body: "Make it work", history: &[] };
+        let briefing = MissionBriefing { mission: &test_mission_id(3), body: "Make it work", history: &[] };
         let shared = [SharedTool { name: "browser-test.sh".into(), summary: "Runs tests.html.".into() }];
         let operator_briefing = OperatorBriefing { operator: &operator, pipeline: &pipeline, pipeline_text: "", shared_tools: &shared, shared_tools_folder: Path::new("/repo/.legion/tools"), base_branch: Some("main"), callouts: &[], definition_file: Path::new("/repo/.legion/operators/builder/definition.md"), callouts_file: Path::new("/repo/.legion/callouts.md"), naming: &ToolNaming::claude(), on_template: false };
         let prompt = operator_prompt("builder-2", &deployment(), operator_briefing, Some(briefing));
         assert!(prompt.starts_with("You are builder-2"));
         assert!(prompt.contains("Build it."));
-        assert!(prompt.contains("Your mission is #3:\nMake it work"));
+        assert!(prompt.contains("Your mission is #000003:\nMake it work"));
         assert!(prompt.contains("Nothing yet."));
         assert!(prompt.contains(&format!("mcp__{NAME}__handoff")));
         assert!(!prompt.contains(&format!("mcp__{NAME}__start")));
@@ -418,7 +418,7 @@ mod tests {
             naming,
             on_template,
         };
-        operator_prompt("builder-2", &deployment(), briefing, Some(MissionBriefing { number: 3, body: "Make it work", history: &history }))
+        operator_prompt("builder-2", &deployment(), briefing, Some(MissionBriefing { mission: &test_mission_id(3), body: "Make it work", history: &history }))
     }
 
     #[test]
@@ -467,7 +467,7 @@ mod tests {
             naming,
             on_template: true,
         };
-        operator_prompt("shipper", &deployment(), briefing, Some(MissionBriefing { number: 3, body: "Make it work", history: &history }))
+        operator_prompt("shipper", &deployment(), briefing, Some(MissionBriefing { mission: &test_mission_id(3), body: "Make it work", history: &history }))
     }
 
     #[test]

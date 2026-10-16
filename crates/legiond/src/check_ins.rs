@@ -2,6 +2,8 @@
 //! worked for a while may be stuck (a command that never returns, a loop),
 //! and nothing else would notice.
 
+use legion_proto::MissionId;
+
 use crate::constants::OPERATOR_CHECK_IN_INTERVAL_MS;
 
 /// Whether an operator working since `turn_started_ms` is due a check-in:
@@ -12,9 +14,9 @@ pub fn is_check_in_due(turn_started_ms: Option<i64>, last_check_in_ms: Option<i6
     now_ms - since >= OPERATOR_CHECK_IN_INTERVAL_MS
 }
 
-pub fn check_in_request(position: &str, mission: Option<u32>, working_ms: i64) -> String {
+pub fn check_in_request(position: &str, mission: Option<&MissionId>, working_ms: i64) -> String {
     let minutes = working_ms / 60_000;
-    let on_mission = mission.map(|number| format!(" on mission {number}")).unwrap_or_default();
+    let on_mission = mission.map(|mission| format!(" on mission {}", mission.tail())).unwrap_or_default();
     format!(
         "{position} has been working for {minutes} minutes{on_mission}. Read its screen with the screen tool. If it's making progress, leave it be. If it's stuck (a command that never returns, the same step over and over, waiting on something), send it a message to get it moving, or ask the admin."
     )
@@ -23,6 +25,7 @@ pub fn check_in_request(position: &str, mission: Option<u32>, working_ms: i64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
 
     const MINUTE_MS: i64 = 60_000;
 
@@ -52,8 +55,8 @@ mod tests {
 
     #[test]
     fn the_request_says_who_how_long_and_what_to_do() {
-        let text = check_in_request("builder", Some(8), 5 * MINUTE_MS);
-        assert!(text.starts_with("builder has been working for 5 minutes on mission 8."));
+        let text = check_in_request("builder", Some(&test_mission_id(8)), 5 * MINUTE_MS);
+        assert!(text.starts_with("builder has been working for 5 minutes on mission 000008."));
         assert!(text.contains("screen tool"));
     }
 }

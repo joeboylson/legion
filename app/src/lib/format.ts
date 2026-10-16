@@ -2,6 +2,7 @@
 
 import type { Activity } from '@/generated/Activity'
 import type { Entry } from '@/generated/Entry'
+import type { MissionId } from '@/generated/MissionId'
 import type { MissionStatus } from '@/generated/MissionStatus'
 import type { SessionInfo } from '@/generated/SessionInfo'
 
@@ -43,10 +44,16 @@ export const sessionStatus = (session: SessionInfo): string =>
     .filter(Boolean)
     .join(' · ')
 
+// Mirrors MISSION_TAIL_LENGTH in legion-proto: a mission is shown by the end of its ID.
+const MISSION_TAIL_LENGTH = 6
+
+export const missionTail = (mission: MissionId): string => mission.slice(-MISSION_TAIL_LENGTH)
+
 // The work a session is on: its mission, and its part if the mission is split.
 export const workLabel = (session: SessionInfo): string | undefined => {
   if (session.mission === null) return undefined
-  return session.part === null ? `m${session.mission}` : `m${session.mission} · part ${session.part}`
+  const mission = missionTail(session.mission)
+  return session.part === null ? `m${mission}` : `m${mission} · part ${session.part}`
 }
 
 // A pipeline operator with no session running.

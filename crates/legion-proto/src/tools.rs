@@ -57,8 +57,8 @@ const fn optional(name: &'static str, kind: ArgumentKind, description: &'static 
 
 use ArgumentKind::{Number, Text};
 
-const MISSION: ToolArgument = required("mission", Number, "The mission's number.");
-const ABOUT_MISSION: ToolArgument = optional("mission", Number, "The mission it's about, if any.");
+const MISSION: ToolArgument = required("mission", Text, "The mission's ID, as Legion shows it.");
+const ABOUT_MISSION: ToolArgument = optional("mission", Text, "The ID of the mission it's about, if any.");
 
 pub const TOOLS: &[Tool] = &[
     Tool { name: "missions", description: "List the deployment's missions and where each stands.", audience: READERS, arguments: &[] },
@@ -69,7 +69,7 @@ pub const TOOLS: &[Tool] = &[
         description: "Read the deployment log, or part of it.",
         audience: READERS,
         arguments: &[
-            optional("mission", Number, "Only this mission's entries."),
+            optional("mission", Text, "Only this mission's entries, by its ID."),
             optional("position", Text, "Only entries from or to this position."),
         ],
     },
@@ -152,7 +152,7 @@ pub const TOOLS: &[Tool] = &[
         audience: COMMANDER_ONLY,
         arguments: &[
             required("operator", Text, "The operator, as named in the pipeline."),
-            optional("mission", Number, "The mission to start it on."),
+            optional("mission", Text, "The ID of the mission to start it on."),
             optional("part", Number, "The part of a split mission to start it on."),
         ],
     },
@@ -291,17 +291,22 @@ fn number_argument(arguments: &Value, name: &str) -> Result<u64, String> {
     optional_number_argument(arguments, name)?.ok_or_else(|| format!("{name} is missing"))
 }
 
-fn mission_number(arguments: &Value, name: &str) -> Result<Option<u32>, String> {
+fn part_number(arguments: &Value, name: &str) -> Result<Option<u32>, String> {
     optional_number_argument(arguments, name)?
         .map(|number| u32::try_from(number).map_err(|_| format!("{name} is too large")))
         .transpose()
 }
 
-fn required_mission(arguments: &Value) -> Result<u32, String> {
-    mission_number(arguments, "mission")?.ok_or_else(|| "mission is missing".to_string())
+/// legiond works out which mission the text names.
+fn mission_key(arguments: &Value) -> Option<String> {
+    arguments.get("mission").and_then(Value::as_str).map(str::to_string)
 }
 
-fn post(deployment: &str, kind: EntryKind, mission: Option<u32>, to: Option<String>, text: String) -> Command {
+fn required_mission(arguments: &Value) -> Result<String, String> {
+    text_argument(arguments, "mission")
+}
+
+fn post(deployment: &str, kind: EntryKind, mission: Option<String>, to: Option<String>, text: String) -> Command {
     Command::Post { deployment: deployment.to_string(), entry: NewEntry { kind, mission, to, text, answers: None } }
 }
 
@@ -318,16 +323,16 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
         "sessions" => Command::SessionList { deployment: Some(deployment) },
         "log" => {
             let filter = LogFilter {
-                mission: mission_number(arguments, "mission")?,
+                mission: mission_key(arguments),
                 position: arguments.get("position").and_then(Value::as_str).map(str::to_string),
                 ..Default::default()
             };
             Command::Log { deployment, filter }
         }
         "send" => post(&deployment, EntryKind::Message, None, Some(text_argument(arguments, "to")?), text_argument(arguments, "text")?),
-        "note" => post(&deployment, EntryKind::Note, mission_number(arguments, "mission")?, None, text_argument(arguments, "text")?),
-        "ask" => post(&deployment, EntryKind::Question, mission_number(arguments, "mission")?, None, text_argument(arguments, "question")?),
-        "flag_decision" => post(&deployment, EntryKind::Decision, mission_number(arguments, "mission")?, None, text_argument(arguments, "decision")?),
+        "note" => post(&deployment, EntryKind::Note, mission_key(arguments), None, text_argument(arguments, "text")?),
+        "ask" => post(&deployment, EntryKind::Question, mission_key(arguments), None, text_argument(arguments, "question")?),
+        "flag_decision" => post(&deployment, EntryKind::Decision, mission_key(arguments), None, text_argument(arguments, "decision")?),
         "share_tool" => Command::ToolShare { deployment, file: text_argument(arguments, "file")?, summary: text_argument(arguments, "summary")? },
         "suggest" => post(&deployment, EntryKind::Suggestion, None, None, text_argument(arguments, "text")?),
         "handoff" => {
@@ -344,14 +349,14 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
         "start" => Command::SessionStart {
             deployment,
             operator: text_argument(arguments, "operator")?,
-            mission: mission_number(arguments, "mission")?,
-            part: mission_number(arguments, "part")?,
+            mission: mission_key(arguments),
+            part: part_number(arguments, "part")?,
         },
         "split" => Command::MissionSplit { deployment, mission: required_mission(arguments)?, parts: lines_argument(arguments, "parts")? },
         "part_done" => Command::PartFinish {
             deployment,
             mission: required_mission(arguments)?,
-            part: mission_number(arguments, "part")?.ok_or("part is missing")?,
+            part: part_number(arguments, "part")?.ok_or("part is missing")?,
             note: text_argument(arguments, "note")?,
         },
         "stop" => Command::SessionStop { deployment, position: text_argument(arguments, "position")? },
@@ -365,13 +370,13 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
             let entry = NewEntry { kind: EntryKind::Answer, mission: None, to: None, text: text_argument(arguments, "text")?, answers: Some(question) };
             Command::Post { deployment, entry }
         }
-        "postmortem" => post(&deployment, EntryKind::Postmortem, mission_number(arguments, "mission")?, None, text_argument(arguments, "text")?),
+        "postmortem" => post(&deployment, EntryKind::Postmortem, mission_key(arguments), None, text_argument(arguments, "text")?),
         "callout" => Command::Callout { deployment, text: text_argument(arguments, "text")? },
         "callouts" => Command::CalloutList { deployment },
         "toolbox" => Command::ToolboxRead { deployment, tool: arguments.get("tool").and_then(Value::as_str).map(str::to_string) },
         "suggest_speedup" => {
             let text = speedup_text(&text_argument(arguments, "suggestion")?, &text_argument(arguments, "pros")?, &text_argument(arguments, "cons")?);
-            post(&deployment, EntryKind::Message, mission_number(arguments, "mission")?, Some(COMMANDER.into()), text)
+            post(&deployment, EntryKind::Message, mission_key(arguments), Some(COMMANDER.into()), text)
         }
         "channel_deployments" => Command::ChannelDeployments { deployment },
         "channel_describe" => Command::ChannelDescribe { deployment, text: text_argument(arguments, "text")? },
@@ -396,7 +401,7 @@ mod tests {
         all_names.dedup();
         assert_eq!(all_names.len(), TOOLS.len());
         let full_arguments = json!({
-            "mission": 1, "position": "builder", "to": "reviewer", "text": "t", "question": "q", "question_entry": 2, "next": "reviewer",
+            "mission": "BNCD7Q", "position": "builder", "to": "reviewer", "text": "t", "question": "q", "question_entry": 2, "next": "reviewer",
             "note": "n", "summary": "s", "reason": "r", "operator": "builder", "why": "w", "file": "/tools/t.sh",
             "parts": "one\ntwo", "part": 1, "decision": "d", "suggestion": "s", "pros": "p", "cons": "c"
         });
@@ -429,9 +434,9 @@ mod tests {
 
     #[test]
     fn a_speedup_goes_to_the_commander_with_pros_cons_and_who_decides() {
-        let arguments = json!({ "suggestion": "run the checks at once", "pros": "saves 5 minutes", "cons": "two sessions busy", "mission": 3 });
+        let arguments = json!({ "suggestion": "run the checks at once", "pros": "saves 5 minutes", "cons": "two sessions busy", "mission": "bncd7q" });
         let Command::Post { entry, .. } = command_for_tool_call("suggest_speedup", &arguments, "deployment", crate::STRATEGIST).unwrap() else { panic!() };
-        assert_eq!((entry.kind, entry.to.as_deref(), entry.mission), (EntryKind::Message, Some(COMMANDER), Some(3)));
+        assert_eq!((entry.kind, entry.to.as_deref(), entry.mission.as_deref()), (EntryKind::Message, Some(COMMANDER), Some("bncd7q")));
         assert_eq!(entry.text, format!("Speed-up suggestion: run the checks at once\nPros: saves 5 minutes\nCons: two sessions busy\n{COMMANDER_DECIDES}"));
     }
 
@@ -452,29 +457,30 @@ mod tests {
     #[test]
     fn missing_or_wrong_arguments_are_named() {
         assert_eq!(command_for_tool_call("send", &json!({ "text": "hi" }), "deployment", "builder").unwrap_err(), "to is missing");
-        assert!(command_for_tool_call("done", &json!({ "mission": "two", "summary": "s" }), "deployment", "builder").unwrap_err().contains("whole number"));
+        assert_eq!(command_for_tool_call("done", &json!({ "summary": "s" }), "deployment", "builder").unwrap_err(), "mission is missing");
+        assert!(command_for_tool_call("part_done", &json!({ "mission": "BNCD7Q", "part": "two", "note": "n" }), "deployment", "builder").unwrap_err().contains("whole number"));
     }
 
     #[test]
     fn a_handoff_names_the_next_operator() {
-        let call = command_for_tool_call("handoff", &json!({ "mission": 3, "next": "reviewer", "note": "built" }), "deployment", "builder").unwrap();
+        let call = command_for_tool_call("handoff", &json!({ "mission": "BNCD7Q", "next": "reviewer", "note": "built" }), "deployment", "builder").unwrap();
         let Command::Post { entry, .. } = call else { panic!() };
-        assert_eq!((entry.kind, entry.mission, entry.text.as_str()), (EntryKind::Handoff, Some(3), "→ reviewer: built"));
+        assert_eq!((entry.kind, entry.mission.as_deref(), entry.text.as_str()), (EntryKind::Handoff, Some("BNCD7Q"), "→ reviewer: built"));
     }
 
     #[test]
     fn a_handoff_to_done_is_the_done_tool_with_the_note_as_summary() {
-        let call = command_for_tool_call("handoff", &json!({ "mission": 3, "next": " Done ", "note": "all clean" }), "deployment", "checker").unwrap();
+        let call = command_for_tool_call("handoff", &json!({ "mission": "BNCD7Q", "next": " Done ", "note": "all clean" }), "deployment", "checker").unwrap();
         let Command::Post { entry, .. } = call else { panic!() };
-        assert_eq!((entry.kind, entry.mission, entry.text.as_str()), (EntryKind::Done, Some(3), "all clean"));
+        assert_eq!((entry.kind, entry.mission.as_deref(), entry.text.as_str()), (EntryKind::Done, Some("BNCD7Q"), "all clean"));
     }
 
     #[test]
     fn only_the_commander_marks_a_mission_done() {
-        let arguments = json!({ "mission": 3, "why": "the checker handed off to done" });
+        let arguments = json!({ "mission": "BNCD7Q", "why": "the checker handed off to done" });
         assert!(command_for_tool_call("mark_done", &arguments, "deployment", "builder").is_err());
         let call = command_for_tool_call("mark_done", &arguments, "deployment", COMMANDER).unwrap();
-        assert!(matches!(call, Command::MissionMarkDone { mission: 3, why, .. } if why == "the checker handed off to done"));
+        assert!(matches!(call, Command::MissionMarkDone { mission, why, .. } if mission == "BNCD7Q" && why == "the checker handed off to done"));
     }
 
     #[test]
@@ -488,7 +494,7 @@ mod tests {
         let handoff = TOOLS.iter().find(|tool| tool.name == "handoff").unwrap();
         let schema = input_schema(handoff);
         assert_eq!(schema["required"], json!(["mission", "next", "note"]));
-        assert_eq!(schema["properties"]["mission"]["type"], "integer");
+        assert_eq!(schema["properties"]["mission"]["type"], "string");
     }
 
     #[test]

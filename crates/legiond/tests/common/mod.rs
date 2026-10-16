@@ -18,7 +18,7 @@ use std::{
 };
 
 use legion_client::Client;
-use legion_proto::{Command, Reply, SessionInfo, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET};
+use legion_proto::{Command, MissionId, Reply, SessionInfo, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET};
 
 pub const OPERATOR: &str = "echoer";
 const PIPELINE: &str = "solo";
@@ -122,8 +122,16 @@ impl ThrowawayLegion {
         deployment.id
     }
 
+    /// The deployment's oldest mission.
+    pub async fn first_mission(&mut self, deployment: &str) -> MissionId {
+        let Reply::Missions { missions } = self.send(Command::MissionList { deployment: deployment.into() }).await else { panic!("no missions") };
+        missions.into_iter().next().expect("a mission").id
+    }
+
+    /// Names the mission by its tail, as an operator would.
     pub async fn start_operator(&mut self, deployment: &str) -> Result<Reply, String> {
-        self.client.ask(Command::SessionStart { deployment: deployment.into(), operator: OPERATOR.into(), mission: Some(1), part: None }).await
+        let mission = self.first_mission(deployment).await;
+        self.client.ask(Command::SessionStart { deployment: deployment.into(), operator: OPERATOR.into(), mission: Some(mission.tail().into()), part: None }).await
     }
 
     /// Starts a deployment and the operator on its first mission. Returns
@@ -159,7 +167,7 @@ impl ThrowawayLegion {
 
     /// The record with this machine's paths and the session's IDs replaced
     /// by names, so it reads the same on every run.
-    pub fn normalized(&self, record: &str, deployment: &str) -> String {
+    pub fn normalized(&self, record: &str, deployment: &str, mission: &MissionId) -> String {
         let home = self.home.to_string_lossy().into_owned();
         let private_home = format!("/private{home}");
         record
@@ -175,6 +183,8 @@ impl ThrowawayLegion {
                     .replace(binary_folder().to_str().unwrap(), "<bin>")
                     .replace(addon_folder().to_str().unwrap(), "<addon>")
                     .replace(deployment, "<deployment>")
+                    .replace(mission.tail(), "<mission>")
+                    .replace(&mission.tail().to_lowercase(), "<mission>")
             })
             .map(|line| without_folder_id(&line))
             .collect::<Vec<_>>()

@@ -12,7 +12,7 @@ const deployment: Deployment = { id: 'r1', name: 'feature', folder: '/repo', pip
 const session = (position: string, activity: SessionInfo['activity'], detail: string | null = null): SessionInfo => ({
   deployment: 'r1',
   position,
-  mission: 2,
+  mission: '01JA2B3C4D5E6F7G8H9J000002',
   activity,
   can_see_state: true,
   detail,
@@ -34,10 +34,10 @@ const entry = (id: number, kind: Entry['kind'], text: string): Entry => ({
   answers: null,
 })
 
-const mission = (number: number, status: Mission['status']): Mission => ({
-  number,
+const mission = (id: string, status: Mission['status']): Mission => ({
+  id,
   deployment: 'r1',
-  title: `mission ${number}`,
+  title: `mission ${id}`,
   file: '',
   status,
   holder: null,
@@ -65,7 +65,7 @@ describe('escalationsIn', () => {
         snapshot({
           sessions: [session('reviewer', 'limited'), session('builder', 'permission', 'Bash: rm')],
           openQuestions: [entry(5, 'question', 'Which database?')],
-          missions: [mission(3, 'blocked'), mission(4, 'started')],
+          missions: [mission('01JA2B3C4D5E6F7G8H9J000003', 'blocked'), mission('01JA2B3C4D5E6F7G8H9J000004', 'started')],
           suggestions: [entry(7, 'suggestion', 'Add tests')],
         }),
       ],
@@ -74,7 +74,7 @@ describe('escalationsIn', () => {
     expect(items.map(item => item.kind)).toEqual(['permission', 'question', 'blocked', 'limit', 'suggestion'])
     expect(items[0]?.text).toBe('Bash: rm')
     expect(items[1]?.questionId).toBe(5)
-    expect(items[2]?.mission).toBe(3)
+    expect(items[2]?.mission).toBe('01JA2B3C4D5E6F7G8H9J000003')
   })
 
   it('leaves out dismissed suggestions', () => {

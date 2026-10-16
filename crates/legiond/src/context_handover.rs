@@ -4,7 +4,7 @@
 //! conversation, which reads the note. A note the session writes itself keeps
 //! what matters; Claude Code's own summary is a guess at that.
 
-use legion_proto::COMMANDER;
+use legion_proto::{MissionId, COMMANDER};
 
 use crate::constants::{AUTOCOMPACT_PERCENT_CAP, AUTOCOMPACT_POINTS_PAST_CLEAR_AT};
 
@@ -48,10 +48,10 @@ pub fn autocompact_percent(clear_at: u8) -> u8 {
     clear_at.saturating_add(AUTOCOMPACT_POINTS_PAST_CLEAR_AT).min(AUTOCOMPACT_PERCENT_CAP)
 }
 
-fn note_instruction(position: &str, mission: Option<u32>) -> String {
+fn note_instruction(position: &str, mission: Option<&MissionId>) -> String {
     match (position, mission) {
         (COMMANDER, _) => "add a note to the deployment log with the note tool".to_string(),
-        (_, Some(number)) => format!("add a note to mission {number} with the note tool"),
+        (_, Some(mission)) => format!("add a note to mission {} with the note tool", mission.tail()),
         (_, None) => "add a note with the note tool".to_string(),
     }
 }
@@ -61,7 +61,7 @@ fn percent_full(percent: u8, clear_at: u8) -> String {
 }
 
 /// What the session is asked to do before it's started again.
-pub fn note_request(position: &str, mission: Option<u32>, percent: u8, clear_at: u8) -> String {
+pub fn note_request(position: &str, mission: Option<&MissionId>, percent: u8, clear_at: u8) -> String {
     let full = percent_full(percent, clear_at);
     let note = note_instruction(position, mission);
     format!(
@@ -70,7 +70,7 @@ pub fn note_request(position: &str, mission: Option<u32>, percent: u8, clear_at:
 }
 
 /// What a session is told when its conversation fills up in the middle of a turn.
-pub fn wrap_up_request(position: &str, mission: Option<u32>, percent: u8, clear_at: u8) -> String {
+pub fn wrap_up_request(position: &str, mission: Option<&MissionId>, percent: u8, clear_at: u8) -> String {
     let full = percent_full(percent, clear_at);
     let note = note_instruction(position, mission);
     format!(
@@ -79,9 +79,9 @@ pub fn wrap_up_request(position: &str, mission: Option<u32>, percent: u8, clear_
 }
 
 /// The first prompt of the fresh session.
-pub fn fresh_start_prompt(mission: Option<u32>) -> String {
-    let source = match mission {
-        Some(number) => format!("mission {number}'s log entries (the log tool, mission {number})"),
+pub fn fresh_start_prompt(mission: Option<&MissionId>) -> String {
+    let source = match mission.map(MissionId::tail) {
+        Some(mission) => format!("mission {mission}'s log entries (the log tool, mission {mission})"),
         None => "the deployment log (the log tool)".to_string(),
     };
     format!("Legion started you with a fresh conversation because the last one was full. Read your 'Handoff:' note in {source} and carry on from it.")
@@ -90,6 +90,7 @@ pub fn fresh_start_prompt(mission: Option<u32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
 
     #[test]
     fn a_full_conversation_with_work_is_asked_for_a_note() {
@@ -124,8 +125,8 @@ mod tests {
 
     #[test]
     fn operators_note_on_their_mission_and_the_commander_in_the_log() {
-        assert!(note_request("builder", Some(8), 55, 30).contains("add a note to mission 8"));
+        assert!(note_request("builder", Some(&test_mission_id(8)), 55, 30).contains("add a note to mission 000008"));
         assert!(note_request(COMMANDER, None, 40, 30).contains("to the deployment log"));
-        assert!(fresh_start_prompt(Some(8)).contains("mission 8's log entries"));
+        assert!(fresh_start_prompt(Some(&test_mission_id(8))).contains("mission 000008's log entries (the log tool, mission 000008)"));
     }
 }

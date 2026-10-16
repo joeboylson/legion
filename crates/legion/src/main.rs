@@ -81,8 +81,8 @@ async fn run() -> Result<(), String> {
         }
         Top::Pipeline { action, name, operators, route, yes } => commands::pipeline::run(&mut ctx, action, PipelineInputs { name, operators, route, yes }).await,
         Top::Deployment { action, pipeline, team, name, yes } => commands::deployment::run(&mut ctx, action, DeploymentInputs { pipeline, team, name, yes }).await,
-        Top::Mission { action, title, text, file, number, watch } => {
-            commands::mission::run(&mut ctx, action, MissionInputs { title, text, file, number, watch }, has_named_deployment).await
+        Top::Mission { action, title, text, file, mission, watch } => {
+            commands::mission::run(&mut ctx, action, MissionInputs { title, text, file, mission, watch }, has_named_deployment).await
         }
         Top::Answer { question, text, file } => commands::talk::answer(&mut ctx, question, TalkInputs { text, file }).await,
         Top::Send { to, text, file } => commands::talk::send(&mut ctx, to, TalkInputs { text, file }).await,

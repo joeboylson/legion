@@ -12,6 +12,7 @@ import { type ActionState } from '@/hooks/useActions'
 import { ACTIONS } from '@/lib/actions/catalog'
 import { givenFrom } from '@/lib/actions/flow'
 import type { Action, GoTo, Prefill, Sources } from '@/lib/actions/types'
+import { missionTail } from '@/lib/format'
 import { askFor } from '@/lib/legion'
 import { PART_LABELS } from '@/lib/tabs'
 
@@ -34,10 +35,10 @@ const destinationsOf = (sources: Omit<Sources, 'folderDetail'>, goTo: GoTo): Des
     ),
     ...open.flatMap(({ deployment, missions }) =>
       missions.map(mission => ({
-        key: `mission:${deployment.id}:${mission.number}`,
-        label: `#${mission.number} ${mission.title}`,
+        key: `mission:${deployment.id}:${mission.id}`,
+        label: `#${missionTail(mission.id)} ${mission.title}`,
         hint: `${deployment.name} · ${mission.status.replace('_', ' ')}`,
-        go: () => goTo.mission(deployment.id, mission.number),
+        go: () => goTo.mission(deployment.id, mission.id),
       })),
     ),
     ...open.flatMap(({ deployment, sessions }) =>

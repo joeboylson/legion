@@ -4,6 +4,7 @@
 import type { ReactNode } from 'react'
 
 import { type Escalation, KIND_LABELS } from '@/lib/escalations'
+import { missionTail } from '@/lib/format'
 
 type EscalationsTableProps = {
   items: readonly Escalation[]
@@ -42,7 +43,7 @@ export function EscalationsTable({ items, showsKind, showsDeployment = false, em
             </td>
             {showsDeployment && <td className={item.isClosed ? 'text-muted-foreground' : undefined}>{item.deploymentName}</td>}
             <td className="font-mono">{item.position ?? ''}</td>
-            <td className="font-mono">{item.mission ?? ''}</td>
+            <td className="font-mono">{item.mission === undefined ? '' : missionTail(item.mission)}</td>
             {actions !== undefined && <td>{actions(item)}</td>}
           </tr>
         ))}

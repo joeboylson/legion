@@ -6,6 +6,7 @@
 import type { Channels } from '@/generated/Channels'
 import type { Folder } from '@/generated/Folder'
 import type { FolderDetail } from '@/generated/FolderDetail'
+import type { MissionId } from '@/generated/MissionId'
 import type { DeploymentSnapshot } from '@/lib/escalations'
 import type { DeploymentPart, FolderTab } from '@/lib/tabs'
 
@@ -19,7 +20,7 @@ export type Prefill = Partial<Record<'folder' | 'deployment' | 'mission' | 'oper
 export type GoTo = {
   folder: (path: string, tab?: FolderTab) => void
   deploymentPart: (deploymentId: string, part: DeploymentPart) => void
-  mission: (deploymentId: string, number: number) => void
+  mission: (deploymentId: string, missionId: MissionId) => void
   session: (deploymentId: string, position: string) => void
   blockers: () => void
   channels: () => void

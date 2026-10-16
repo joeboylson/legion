@@ -1,4 +1,4 @@
-cwd: <home>/.local/share/legion/folders/repo-<id>/worktrees/0001-tiny
+cwd: <home>/.local/share/legion/folders/repo-<id>/worktrees/<mission>-tiny
 arg: --plugin-dir
 arg: <addon>
 arg: --settings
@@ -10,7 +10,7 @@ arg: <home>/.local/share/legion/prompts/<deployment>-echoer.md
 arg: --allowedTools
 arg: mcp__legion
 arg: --
-arg: Start on mission 1.
+arg: Start on mission <mission>.
 env: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40
 env: FAKE_HARNESS_OUT=<home>/out
 env: HINDSIGHT_NO_CAPTURE=1
@@ -20,5 +20,5 @@ env: LEGION_ADDON_SOCKET=<home>/.local/share/legion/legiond.sock
 env: LEGION_DEPLOYMENT=<deployment>
 env: LEGION_POSITION=echoer
 env: PATH=<bin>:/usr/bin:/bin
-env: PWD=<home>/.local/share/legion/folders/repo-<id>/worktrees/0001-tiny
+env: PWD=<home>/.local/share/legion/folders/repo-<id>/worktrees/<mission>-tiny
 env: TERM=xterm-256color

@@ -1,8 +1,8 @@
 //! Finding deployments, folders and sessions in legiond's state.
 
-use legion_proto::{Mission, Deployment};
+use legion_proto::{Mission, MissionId, Deployment};
 
-use crate::{daemon::State, sessions::Session};
+use crate::{daemon::State, mission_keys::mission_for_key, sessions::Session};
 
 impl State {
     /// A deployment by its ID, or by its name when only one folder has a deployment by
@@ -51,8 +51,16 @@ impl State {
         self.sessions.values().filter(|session| session.deployment == deployment_id).map(|session| session.position.clone()).collect()
     }
 
-    pub fn mission_with_body(&self, folder_index: usize, deployment_id: &str, number: u32) -> Result<(Mission, String), String> {
-        let mission = self.folders[folder_index].store.mission(deployment_id, number)?;
+    /// The mission a person or operator names in a deployment, by its ID or
+    /// the end of it.
+    pub fn resolve_mission(&self, deployment_key: &str, mission_key: &str) -> Result<MissionId, String> {
+        let (folder_index, deployment) = self.find_deployment(deployment_key)?;
+        let missions = self.folders[folder_index].store.mission_ids(&deployment.id)?;
+        mission_for_key(&missions, mission_key, &deployment.name)
+    }
+
+    pub fn mission_with_body(&self, folder_index: usize, deployment_id: &str, mission_id: &MissionId) -> Result<(Mission, String), String> {
+        let mission = self.folders[folder_index].store.mission(deployment_id, mission_id)?;
         let body = std::fs::read_to_string(&mission.file).map_err(|error| format!("can't read {}: {error}", mission.file))?;
         Ok((mission, body))
     }

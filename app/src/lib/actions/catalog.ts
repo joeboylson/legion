@@ -5,7 +5,7 @@ import type { Command } from '@/generated/Command'
 import type { Mission } from '@/generated/Mission'
 import type { DeploymentSnapshot } from '@/lib/escalations'
 import { askFor, askLegion } from '@/lib/legion'
-import { NO_PIPELINE, pipelineLabel } from '@/lib/format'
+import { missionTail, NO_PIPELINE, pipelineLabel } from '@/lib/format'
 import { COMMANDER } from '@/lib/roster'
 
 import { listOf, textOf } from './flow'
@@ -96,7 +96,7 @@ const missionStep = (empty: string, wanted: (mission: Mission) => boolean): Step
   choices: (answers, sources) =>
     (snapshotOf(sources, textOf(answers.deployment))?.missions ?? [])
       .filter(wanted)
-      .map(mission => ({ value: String(mission.number), label: `#${mission.number} ${mission.title}`, hint: mission.status.replace('_', ' ') })),
+      .map(mission => ({ value: mission.id, label: `#${missionTail(mission.id)} ${mission.title}`, hint: mission.status.replace('_', ' ') })),
 })
 
 const positionStep = (prompt: string): Step => ({
@@ -170,7 +170,7 @@ const startDeployment = async (answers: Answers, sources: Sources): Promise<stri
   return deployment.id
 }
 
-const post = (deployment: string, kind: 'paused' | 'resumed' | 'answer' | 'message', text: string, extra: { mission?: number; to?: string; answers?: number } = {}) =>
+const post = (deployment: string, kind: 'paused' | 'resumed' | 'answer' | 'message', text: string, extra: { mission?: string; to?: string; answers?: number } = {}) =>
   askLegion({ type: 'post', deployment, entry: { kind, mission: extra.mission ?? null, to: extra.to ?? null, text, answers: extra.answers ?? null } })
 
 export const ACTIONS: readonly Action[] = [
@@ -471,8 +471,8 @@ export const ACTIONS: readonly Action[] = [
       const deployment = isNew(answers) ? await startDeployment(answers, sources) : textOf(answers.deployment)
       const reply = await askFor('missions', { type: 'mission_add', deployment, title: textOf(answers.title).trim(), body: textOf(answers.body) })
       const added = reply.missions[0]
-      if (added !== undefined) sources.goTo.mission(deployment, added.number)
-      return added === undefined ? 'Added.' : `Added mission #${added.number}.`
+      if (added !== undefined) sources.goTo.mission(deployment, added.id)
+      return added === undefined ? 'Added.' : `Added mission #${missionTail(added.id)}.`
     },
   },
   {
@@ -482,7 +482,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['mission'],
     steps: [deploymentStep(), missionStep('No mission is in progress.', mission => GOING.includes(mission.status)), longText('note', 'Why pause it?', 'Waiting on the design review.')],
     run: async (answers) => {
-      await post(textOf(answers.deployment), 'paused', textOf(answers.note), { mission: Number(answers.mission) })
+      await post(textOf(answers.deployment), 'paused', textOf(answers.note), { mission: textOf(answers.mission) })
       return 'Paused; whoever holds it stops at the next good point.'
     },
   },
@@ -493,7 +493,7 @@ export const ACTIONS: readonly Action[] = [
     subjects: ['mission'],
     steps: [deploymentStep(), missionStep('No mission is paused.', mission => mission.status === 'paused'), longText('note', 'Anything to tell whoever picks it up?', 'The review is done: go ahead.')],
     run: async (answers) => {
-      await post(textOf(answers.deployment), 'resumed', textOf(answers.note), { mission: Number(answers.mission) })
+      await post(textOf(answers.deployment), 'resumed', textOf(answers.note), { mission: textOf(answers.mission) })
       return 'Resumed.'
     },
   },
@@ -503,7 +503,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Mark a mission done',
     subjects: ['mission'],
     steps: [deploymentStep(), missionStep('Every mission is done already.', mission => mission.status !== 'done'), longText('why', 'Why is it done?', 'The checker handed off to done and it was missed.')],
-    run: (answers) => send({ type: 'mission_mark_done', deployment: textOf(answers.deployment), mission: Number(answers.mission), why: textOf(answers.why) }, 'Marked done and finished.'),
+    run: (answers) => send({ type: 'mission_mark_done', deployment: textOf(answers.deployment), mission: textOf(answers.mission), why: textOf(answers.why) }, 'Marked done and finished.'),
   },
   {
     id: 'mission.finish',
@@ -511,7 +511,7 @@ export const ACTIONS: readonly Action[] = [
     label: 'Finish a done mission',
     subjects: ['mission'],
     steps: [deploymentStep(), missionStep('No mission is done yet.', mission => mission.status === 'done')],
-    run: (answers) => send({ type: 'mission_finish', deployment: textOf(answers.deployment), mission: Number(answers.mission) }, 'Finished.'),
+    run: (answers) => send({ type: 'mission_finish', deployment: textOf(answers.deployment), mission: textOf(answers.mission) }, 'Finished.'),
   },
   // Talking to the team: `legion answer` and `legion send`.
   {

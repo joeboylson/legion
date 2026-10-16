@@ -22,6 +22,7 @@ import { useLegion } from '@/hooks/useLegion'
 import { useOpenTabs } from '@/hooks/useOpenTabs'
 import { useSidebarWidth } from '@/hooks/useSidebarWidth'
 import type { Deployment } from '@/generated/Deployment'
+import type { MissionId } from '@/generated/MissionId'
 import type { GoTo, Prefill } from '@/lib/actions/types'
 import { type DeploymentSnapshot, type Escalation, escalationsIn } from '@/lib/escalations'
 import { blockersIn, OPERATOR_KINDS } from '@/lib/blockers'
@@ -34,7 +35,7 @@ const OPERATORS_TAB_VIEW = 'operators'
 const POSITION_ITEM_KINDS: readonly Escalation['kind'][] = ['stuck', 'permission', 'halted', 'limit']
 
 type OpenPosition = { deploymentId: string; position: string }
-type OpenMission = { deploymentId: string; number: number }
+type OpenMission = { deploymentId: string; missionId: MissionId }
 
 // A deployment is opened by its ID; one opened at start may be named instead.
 const findSnapshot = (snapshots: readonly DeploymentSnapshot[], idOrName: string) =>
@@ -58,9 +59,9 @@ export function App() {
     openPart(deploymentId, 'operators')
     setOpenPosition({ deploymentId, position })
   }
-  const showMission = (deploymentId: string, number: number) => {
+  const showMission = (deploymentId: string, missionId: MissionId) => {
     openPart(deploymentId, 'missions')
-    setOpenMission({ deploymentId, number })
+    setOpenMission({ deploymentId, missionId })
   }
 
   useEffect(() => {
@@ -82,9 +83,9 @@ export function App() {
     () => ({
       folder: (path, folderTab) => show({ kind: 'folder', path, folderTab: folderTab ?? FOLDER_TABS[0] }),
       deploymentPart: (deploymentId, part) => show({ kind: 'deployment', deploymentId, part }),
-      mission: (deploymentId, number) => {
+      mission: (deploymentId, missionId) => {
         show({ kind: 'deployment', deploymentId, part: 'missions' })
-        setOpenMission({ deploymentId, number })
+        setOpenMission({ deploymentId, missionId })
       },
       session: (deploymentId, position) => {
         show({ kind: 'deployment', deploymentId, part: 'operators' })
@@ -108,7 +109,7 @@ export function App() {
   // item itself, to answer or dismiss.
   const openItemOverTable = (item: Escalation) => {
     if (POSITION_ITEM_KINDS.includes(item.kind) && item.position !== undefined) return setOpenPosition({ deploymentId: item.deploymentId, position: item.position })
-    if (item.kind === 'blocked' && item.mission !== undefined) return setOpenMission({ deploymentId: item.deploymentId, number: item.mission })
+    if (item.kind === 'blocked' && item.mission !== undefined) return setOpenMission({ deploymentId: item.deploymentId, missionId: item.mission })
     if (item.kind === 'question' && item.questionId !== undefined && !item.isClosed) {
       return actions.api.runAction('question.answer', { deployment: item.deploymentId, question: String(item.questionId) })
     }
@@ -177,7 +178,7 @@ export function App() {
             changeCount={legion.changeCount}
             openPosition={openPosition?.deploymentId === snapshot.deployment.id ? openPosition.position : undefined}
             onOpenPosition={position => setOpenPosition({ deploymentId: snapshot.deployment.id, position })}
-            onOpenMission={mission => setOpenMission({ deploymentId: snapshot.deployment.id, number: mission.number })}
+            onOpenMission={mission => setOpenMission({ deploymentId: snapshot.deployment.id, missionId: mission.id })}
             onOpenEscalation={openItemOverTable}
           />
         )
@@ -189,7 +190,7 @@ export function App() {
   const terminalSnapshot = openPosition === undefined ? undefined : findSnapshot(legion.snapshots, openPosition.deploymentId)
   // Looked up each time, so the dialog shows where the mission stands now.
   const shownMission =
-    openMission === undefined ? undefined : findSnapshot(legion.snapshots, openMission.deploymentId)?.missions.find(mission => mission.number === openMission.number)
+    openMission === undefined ? undefined : findSnapshot(legion.snapshots, openMission.deploymentId)?.missions.find(mission => mission.id === openMission.missionId)
   const isTerminalRunning = terminalSnapshot?.sessions.some(session => session.position === openPosition?.position) ?? false
 
   return (
@@ -207,7 +208,7 @@ export function App() {
           onSelectDeployment={deployment => openPart(deployment.id, 'operators')}
           onOpenOperator={(deployment, position) => openOperator(deployment.id, position)}
           onOpenPart={(deployment, part) => openPart(deployment.id, part)}
-          onOpenMission={(deployment, mission) => showMission(deployment.id, mission.number)}
+          onOpenMission={(deployment, mission) => showMission(deployment.id, mission.id)}
           onOpenEscalation={openItem}
           onDismissEscalation={dismiss}
         />

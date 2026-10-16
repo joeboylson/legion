@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn finishing_gets_longer_than_other_calls() {
-        let finish = legion_proto::Command::MissionFinish { deployment: "r".into(), mission: 1 };
+        let finish = legion_proto::Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() };
         assert!(time_limit_for(&finish) > time_limit_for(&legion_proto::Command::Ping));
     }
 

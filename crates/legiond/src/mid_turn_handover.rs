@@ -105,14 +105,14 @@ impl Daemon {
         let (step, info, server, known) = decided;
         let (daemon, session_id) = (self.clone(), session_id.to_string());
         let is_stop = step == MidTurnStep::StopTurn;
-        self.post_legion_entry(&info.deployment, NewEntry { kind: EntryKind::Activity, mission: info.mission, to: None, text: log_text(&info.position, &step), answers: None });
+        self.post_legion_entry(&info.deployment, NewEntry { kind: EntryKind::Activity, mission: info.mission.clone().map(String::from), to: None, text: log_text(&info.position, &step), answers: None });
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         runtime.spawn(async move {
             let done = async {
                 let conversation = conversation_on(&server, known).await?;
                 match step {
                     MidTurnStep::AskToWrapUp { percent, clear_at } => {
-                        let text = wrap_up_request(&info.position, info.mission, percent, clear_at);
+                        let text = wrap_up_request(&info.position, info.mission.as_ref(), percent, clear_at);
                         post_message(&server, &conversation, &text, Delivery::Steer).await.map_err(|failure| failure.to_string())
                     }
                     MidTurnStep::StopTurn => interrupt_turn(&server, &conversation).await,
@@ -127,7 +127,7 @@ impl Daemon {
                 // end: a message delivered then could start another turn in the conversation being thrown away.
                 if let Err(reason) = outcome {
                     let text = format!("couldn't stop {}'s turn through its server ({reason}): ending the session to hand over", info.position);
-                    let entry = NewEntry { kind: EntryKind::Activity, mission: info.mission, to: None, text, answers: None };
+                    let entry = NewEntry { kind: EntryKind::Activity, mission: info.mission.clone().map(String::from), to: None, text, answers: None };
                     let logging = daemon.clone();
                     let deployment = info.deployment.clone();
                     let _ = tokio::task::spawn_blocking(move || logging.post_legion_entry(&deployment, entry)).await;

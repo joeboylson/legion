@@ -33,7 +33,7 @@ import { useActions } from '@/hooks/useActions'
 import { OpenRowsContext, useOpenRowsState, useRowOpen } from '@/hooks/useOpenRows'
 import { DEPLOYMENTS_SECTION, markedRows, blockersIn, BLOCKER_KINDS, OPERATOR_KINDS, OPERATORS_PART, rowKeys } from '@/lib/blockers'
 import { DISMISSIBLE_KINDS, type DeploymentSnapshot, type Escalation, type EscalationKind, KIND_LABELS } from '@/lib/escalations'
-import { INACTIVE_LABEL, isWorking, MISSION_STATUS_LABELS, pipelineLabel, pipelineTag, sessionStatus, workingDotColor } from '@/lib/format'
+import { INACTIVE_LABEL, isWorking, MISSION_STATUS_LABELS, missionTail, pipelineLabel, pipelineTag, sessionStatus, workingDotColor } from '@/lib/format'
 import { byOperatorOrder, type RosterEntry, rosterOf } from '@/lib/roster'
 import { BLOCKERS_KEY, CHANNELS_KEY, type DeploymentPart, type FolderTab } from '@/lib/tabs'
 import { cn } from '@/lib/utils'
@@ -290,13 +290,13 @@ function OpenTabButton({ label, onOpen }: { label: string; onOpen: () => void })
 function MissionRow({ deploymentId, mission, onOpen }: { deploymentId: string; mission: Mission; onOpen: () => void }) {
   const status = MISSION_STATUS_LABELS[mission.status]
   return (
-    <ActionContextMenu subject="mission" prefill={{ deployment: deploymentId, mission: String(mission.number) }} open={{ label: 'Read it', onOpen }}>
+    <ActionContextMenu subject="mission" prefill={{ deployment: deploymentId, mission: mission.id }} open={{ label: 'Read it', onOpen }}>
       <SidebarMenuSubItem>
         <Row>
           <SidebarMenuSubButton asChild>
             <button type="button" className={cn('w-full', mission.status === 'done' && 'text-muted-foreground')} onClick={onOpen} title={mission.title}>
               <LeafMark />
-              <span className="flex-none font-mono text-label text-muted-foreground">{mission.number}</span>
+              <span className="flex-none font-mono text-label text-muted-foreground">{missionTail(mission.id)}</span>
               <span className="truncate">{mission.title}</span>
               <span className="ml-auto flex-none text-label text-muted-foreground">{status}</span>
             </button>
@@ -381,7 +381,7 @@ function DeploymentRow(props: DeploymentRowProps) {
             </Section>
             <Section group="part" rowKey={partKey('missions')} label="Missions" action={<OpenTabButton label="missions" onOpen={() => onOpenPart('missions')} />} count={snapshot.missions.length}>
               {snapshot.missions.map(mission => (
-                <MissionRow key={mission.number} deploymentId={snapshot.deployment.id} mission={mission} onOpen={() => onOpenMission(mission)} />
+                <MissionRow key={mission.id} deploymentId={snapshot.deployment.id} mission={mission} onOpen={() => onOpenMission(mission)} />
               ))}
             </Section>
             {/* Filled in once mission templates exist. */}

@@ -70,6 +70,39 @@ pub const COMMANDER: &str = "commander";
 /// suggests them to the commander. It never commands.
 pub const STRATEGIST: &str = "strategist";
 
+/// How many of a mission ID's last characters people and operators see, and
+/// the fewest they may give to name one.
+pub const MISSION_TAIL_LENGTH: usize = 6;
+
+/// A mission's ID: a ULID, so missions from separate stores never collide and
+/// sort by when they were made. People and operators see only its tail.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(transparent)]
+pub struct MissionId(String);
+
+impl MissionId {
+    pub fn new(id: String) -> MissionId {
+        MissionId(id)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The last characters, which is how a mission is shown.
+    pub fn tail(&self) -> &str {
+        let tail_start = self.0.len().saturating_sub(MISSION_TAIL_LENGTH);
+        &self.0[tail_start..]
+    }
+}
+
+impl From<MissionId> for String {
+    fn from(mission: MissionId) -> String {
+        mission.0
+    }
+}
+
 /// What a position may do, from its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -161,16 +194,16 @@ pub enum Command {
     DeploymentRepipe { deployment: String, pipeline: String },
     MissionAdd { deployment: String, title: String, body: String },
     MissionList { deployment: String },
-    MissionRead { deployment: String, mission: u32 },
+    MissionRead { deployment: String, mission: String },
     /// Moves the base branch up to a done mission's branch, replaying it
     /// and running the folder's check first if the base has moved on.
-    MissionFinish { deployment: String, mission: u32 },
+    MissionFinish { deployment: String, mission: String },
     /// Marks a mission done on someone else's behalf, logging who and why,
     /// then finishes it as `MissionFinish` does.
-    MissionMarkDone { deployment: String, mission: u32, why: String },
+    MissionMarkDone { deployment: String, mission: String, why: String },
     /// Starts an operator, or the commander, in the deployment.
     /// `part`: one part of a split mission, worked in its own checkout.
-    SessionStart { deployment: String, operator: String, mission: Option<u32>, part: Option<u32> },
+    SessionStart { deployment: String, operator: String, mission: Option<String>, part: Option<u32> },
     SessionStop { deployment: String, position: String },
     SessionList { deployment: Option<String> },
     Screen { deployment: String, position: String },
@@ -186,9 +219,9 @@ pub enum Command {
     ToolShare { deployment: String, file: String, summary: String },
     /// Splits a mission's current step into parts that can be worked at the
     /// same time, each in its own checkout branched from the mission's.
-    MissionSplit { deployment: String, mission: u32, parts: Vec<String> },
+    MissionSplit { deployment: String, mission: String, parts: Vec<String> },
     /// A part is done: Legion merges it into the mission's branch.
-    PartFinish { deployment: String, mission: u32, part: u32, note: String },
+    PartFinish { deployment: String, mission: String, part: u32, note: String },
     /// A one-line heads-up for everyone: kept in the folder's callouts and
     /// told to everyone running.
     Callout { deployment: String, text: String },
@@ -228,8 +261,9 @@ pub enum Command {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct NewEntry {
     pub kind: EntryKind,
+    /// The mission's ID, or enough of its end to name one.
     #[serde(default)]
-    pub mission: Option<u32>,
+    pub mission: Option<String>,
     #[serde(default)]
     pub to: Option<String>,
     pub text: String,
@@ -242,8 +276,9 @@ pub struct NewEntry {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct LogFilter {
+    /// The mission's ID, or enough of its end to name one.
     #[serde(default)]
-    pub mission: Option<u32>,
+    pub mission: Option<String>,
     /// Entries from or to this position.
     #[serde(default)]
     pub position: Option<String>,
@@ -530,7 +565,7 @@ pub struct Deployment {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Mission {
-    pub number: u32,
+    pub id: MissionId,
     pub deployment: String,
     pub title: String,
     pub file: String,
@@ -556,7 +591,7 @@ pub enum MissionStatus {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Part {
-    pub mission: u32,
+    pub mission: MissionId,
     pub number: u32,
     pub brief: String,
     pub is_merged: bool,
@@ -567,7 +602,7 @@ pub struct Part {
 pub struct SessionInfo {
     pub deployment: String,
     pub position: String,
-    pub mission: Option<u32>,
+    pub mission: Option<MissionId>,
     pub activity: Activity,
     /// False when the add-on is a version legiond doesn't know.
     pub can_see_state: bool,
@@ -626,7 +661,7 @@ pub struct Entry {
     pub deployment: String,
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub at_ms: i64,
-    pub mission: Option<u32>,
+    pub mission: Option<MissionId>,
     pub from: String,
     pub to: Option<String>,
     pub kind: EntryKind,
@@ -742,11 +777,11 @@ mod tests {
 
     #[test]
     fn commands_are_tagged_by_type() {
-        let request = Request { id: "1".into(), from: None, key: None, command: Command::MissionFinish { deployment: "r".into(), mission: 3 } };
+        let request = Request { id: "1".into(), from: None, key: None, command: Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() } };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["command"]["type"], "mission_finish");
         assert!(json.get("from").is_none());
-        assert!(matches!(round_trip(&request).command, Command::MissionFinish { mission: 3, .. }));
+        assert!(matches!(round_trip(&request).command, Command::MissionFinish { mission, .. } if mission == "BNCD7Q"));
     }
 
     #[test]
@@ -779,6 +814,15 @@ mod tests {
             assert_eq!(EntryKind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(EntryKind::parse("gossip"), None);
+    }
+
+    #[test]
+    fn a_mission_id_shows_its_tail_and_travels_as_a_plain_string() {
+        let mission = MissionId::new("01JA2B3C4D5E6F7G8H9JBNCD7Q".into());
+        assert_eq!(mission.tail(), "BNCD7Q");
+        assert_eq!(serde_json::to_value(&mission).unwrap(), "01JA2B3C4D5E6F7G8H9JBNCD7Q");
+        assert_eq!(round_trip(&mission), mission);
+        assert_eq!(MissionId::new("ABC".into()).tail(), "ABC");
     }
 
     #[test]

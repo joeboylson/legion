@@ -1,6 +1,6 @@
 //! Adding to and reading the deployment log.
 
-use legion_proto::{EntryKind, LogFilter, MissionStatus, NewEntry, Reply};
+use legion_proto::{EntryKind, LogFilter, MissionId, MissionStatus, NewEntry, Reply};
 
 use crate::{
     daemon::Daemon,
@@ -15,7 +15,9 @@ impl Daemon {
             let state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_deployment(deployment_key)?;
             let store = &state.folders[folder_index].store;
-            let mission = entry.mission.map(|number| store.mission(&deployment.id, number)).transpose()?;
+            let mission_id = entry.mission.as_deref().map(|key| state.resolve_mission(&deployment.id, key)).transpose()?;
+            let entry = NewEntry { mission: mission_id.clone().map(String::from), ..entry };
+            let mission = mission_id.as_ref().map(|known| store.mission(&deployment.id, known)).transpose()?;
             let question = match entry.answers {
                 Some(question_id) => store
                     .entry(&deployment.id, question_id)?
@@ -23,38 +25,39 @@ impl Daemon {
                     .map(|asked| (asked.from, asked.mission)),
                 None => None,
             };
-            let deployment_sessions: Vec<(String, Option<u32>)> = state
+            let deployment_sessions: Vec<(String, Option<MissionId>)> = state
                 .sessions
                 .values()
                 .filter(|session| session.deployment == deployment.id)
-                .map(|session| (session.position.clone(), session.mission))
+                .map(|session| (session.position.clone(), session.mission.clone()))
                 .collect();
-            let author_mission = deployment_sessions.iter().find(|(position, _)| position == author).and_then(|(_, on)| *on);
+            let author_mission = deployment_sessions.iter().find(|(position, _)| position == author).and_then(|(_, on)| on.clone());
+            let about_mission = mission_id.or(author_mission);
             let mission_copy = match (&entry.kind, &entry.to) {
-                (EntryKind::Message, Some(to)) => copy_on_mission(to, entry.mission.or(author_mission), &deployment_sessions),
+                (EntryKind::Message, Some(to)) => copy_on_mission(to, about_mission.as_ref(), &deployment_sessions),
                 _ => None,
             };
             let target = mission_copy.as_ref().or(entry.to.as_ref());
             if let (EntryKind::Message, Some(to)) = (&entry.kind, target) {
                 if !state.is_position_reachable(&deployment.id, to) {
-                    unreachable = Some((to.clone(), entry.mission.or(author_mission)));
+                    unreachable = Some((to.clone(), about_mission.clone()));
                 }
             }
             let recipient_mission = match (&entry.kind, mission_copy.as_ref().or(entry.to.as_ref())) {
-                (EntryKind::Message, Some(to)) => deployment_sessions.iter().find(|(position, _)| position == to).and_then(|(_, on)| *on),
+                (EntryKind::Message, Some(to)) => deployment_sessions.iter().find(|(position, _)| position == to).and_then(|(_, on)| on.clone()),
                 _ => None,
             };
             let question_mission_is_done = question
                 .as_ref()
-                .and_then(|(_, asked_on)| *asked_on)
-                .and_then(|number| store.mission(&deployment.id, number).ok())
+                .and_then(|(_, asked_on)| asked_on.as_ref())
+                .and_then(|asked_on| store.mission(&deployment.id, asked_on).ok())
                 .is_some_and(|asked_on| asked_on.status == MissionStatus::Done);
             let facts = RoutingFacts { question, question_mission_is_done, mission_holder: mission.and_then(|known| known.holder), mission_copy, recipient_mission };
             (deployment.id, route_entry(entry, facts)?)
         };
         if let Some((to, mission)) = unreachable {
             let note = format!("{author}'s message to {to} wasn't sent: {to} isn't running");
-            self.post_legion_entry(&deployment_id, NewEntry { kind: EntryKind::Note, mission, to: None, text: note, answers: None });
+            self.post_legion_entry(&deployment_id, NewEntry { kind: EntryKind::Note, mission: mission.map(String::from), to: None, text: note, answers: None });
             return Err(format!("{to} isn't running: hand off to it instead, or ask the commander to start it"));
         }
         let posted = self.post_entry(&deployment_id, author, routed)?;

@@ -87,7 +87,7 @@ pub fn session_items(sessions: &[SessionInfo]) -> Vec<crate::ask::Item<String>> 
     sessions
         .iter()
         .map(|session| {
-            let mission = session.mission.map(|number| format!(" on #{number}")).unwrap_or_default();
+            let mission = session.mission.as_ref().map(|mission| format!(" on #{}", mission.tail())).unwrap_or_default();
             item(session.position.clone(), &session.position, format!("{}{mission}", session.activity.label()))
         })
         .collect()

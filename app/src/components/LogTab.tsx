@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 
 import type { Entry } from '@/generated/Entry'
-import { clockTime, entryKindLabel, entryRecipient } from '@/lib/format'
+import { clockTime, entryKindLabel, entryRecipient, missionTail } from '@/lib/format'
 import { askFor } from '@/lib/legion'
 
 const ALL_ENTRIES = { mission: null, position: null, kinds: null, since_ms: null, open_questions: false }
@@ -31,7 +31,7 @@ export function LogTab({ deploymentId, changeCount }: { deploymentId: string; ch
             <span className="text-muted-foreground">
               {entry.from}
               {entryRecipient(entry)} {entryKindLabel(entry)}
-              {entry.mission !== null && ` m${entry.mission}`}:{' '}
+              {entry.mission !== null && ` m${missionTail(entry.mission)}`}:{' '}
             </span>
             <span className="whitespace-pre-wrap font-sans">{entry.text}</span>
           </span>

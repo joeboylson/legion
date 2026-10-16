@@ -1,6 +1,6 @@
 //! Who an entry goes to, and how a delivered entry reads in a session.
 
-use legion_proto::{Entry, EntryKind, NewEntry, COMMANDER, HUMAN, NAME};
+use legion_proto::{Entry, EntryKind, MissionId, NewEntry, COMMANDER, HUMAN, NAME};
 
 use crate::{constants::delivery_prefix, naming::operator_of_position};
 
@@ -8,7 +8,7 @@ use crate::{constants::delivery_prefix, naming::operator_of_position};
 #[derive(Default)]
 pub struct RoutingFacts {
     /// For an answer: who sent the question or decision it answers, and on which mission.
-    pub question: Option<(String, Option<u32>)>,
+    pub question: Option<(String, Option<MissionId>)>,
     /// For an answer: the question's mission is finished. The answer is kept
     /// in the log but goes to no one: whoever holds the asker's position now
     /// works on something else.
@@ -21,22 +21,22 @@ pub struct RoutingFacts {
     /// For a message: the mission the receiving session works on. A message
     /// that names none is stamped with it, so it can't reach a later session
     /// of that position on another mission.
-    pub recipient_mission: Option<u32>,
+    pub recipient_mission: Option<MissionId>,
 }
 
 /// An operator's bare name is one particular copy (`shipper`), often on
 /// another mission than the sender's. A message about a mission goes to the
 /// copy working it instead. A numbered copy (`shipper-2`) is taken as meant.
-pub fn copy_on_mission(to: &str, mission: Option<u32>, sessions: &[(String, Option<u32>)]) -> Option<String> {
+pub fn copy_on_mission(to: &str, mission: Option<&MissionId>, sessions: &[(String, Option<MissionId>)]) -> Option<String> {
     let mission = mission?;
     let is_bare_name = operator_of_position(to) == to;
-    let named_is_on_it = sessions.iter().any(|(position, on)| position == to && *on == Some(mission));
+    let named_is_on_it = sessions.iter().any(|(position, on)| position == to && on.as_ref() == Some(mission));
     if !is_bare_name || named_is_on_it {
         return None;
     }
     sessions
         .iter()
-        .find(|(position, on)| operator_of_position(position) == to && *on == Some(mission))
+        .find(|(position, on)| operator_of_position(position) == to && on.as_ref() == Some(mission))
         .map(|(position, _)| position.clone())
 }
 
@@ -52,7 +52,7 @@ pub fn route_entry(entry: NewEntry, facts: RoutingFacts) -> Result<NewEntry, Str
     match entry.kind {
         EntryKind::Message if entry.to.is_none() => Err("a message needs someone to go to".into()),
         EntryKind::Message => {
-            let mission = entry.mission.or(facts.recipient_mission);
+            let mission = entry.mission.or(facts.recipient_mission.map(String::from));
             Ok(NewEntry { to: facts.mission_copy.or(entry.to), mission, ..entry })
         }
         EntryKind::Answer => {
@@ -60,7 +60,7 @@ pub fn route_entry(entry: NewEntry, facts: RoutingFacts) -> Result<NewEntry, Str
             let (asker, question_mission) =
                 facts.question.ok_or_else(|| format!("entry {question_number} isn't a question or decision in this deployment"))?;
             let to = if facts.question_mission_is_done { None } else { Some(asker) };
-            Ok(NewEntry { to, mission: entry.mission.or(question_mission), ..entry })
+            Ok(NewEntry { to, mission: entry.mission.or(question_mission.map(String::from)), ..entry })
         }
         EntryKind::Handoff | EntryKind::Done | EntryKind::Blocked | EntryKind::Resumed => {
             Ok(NewEntry { to: Some(COMMANDER.into()), ..entry })
@@ -74,14 +74,14 @@ pub fn route_entry(entry: NewEntry, facts: RoutingFacts) -> Result<NewEntry, Str
 
 /// How a delivered entry reads when it lands in a session.
 pub fn delivery_text(entry: &Entry) -> String {
-    let mission_label = entry.mission.map(|number| format!("mission {number}"));
+    let mission_label = entry.mission.as_ref().map(|mission| format!("mission {}", mission.tail()));
     let on_mission = mission_label.as_ref().map(|label| format!(" {label}")).unwrap_or_default();
     let author = &entry.from;
     let text = &entry.text;
     let body = match entry.kind {
         EntryKind::MissionAdded => {
-            let number = entry.mission.unwrap_or_default();
-            format!("New mission {number}: {text}. Read it with the mission_read tool.")
+            let mission = entry.mission.as_ref().map(MissionId::tail).unwrap_or_default();
+            format!("New mission {mission}: {text}. Read it with the mission_read tool.")
         }
         EntryKind::Answer => format!("The admin answered your #{}: {text}", entry.answers.unwrap_or_default()),
         EntryKind::Handoff => format!("{author} handed off{on_mission}: {text}"),
@@ -101,13 +101,18 @@ pub fn delivery_text(entry: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
 
-    fn new_entry(kind: EntryKind) -> NewEntry {
-        NewEntry { kind, mission: Some(1), to: None, text: "t".into(), answers: None }
+    fn on(number: u32) -> Option<String> {
+        Some(test_mission_id(number).into())
     }
 
-    fn entry(kind: EntryKind, mission: Option<u32>) -> Entry {
-        Entry { id: 1, deployment: "r".into(), at_ms: 0, mission, from: "builder".into(), to: None, kind, text: "ok".into(), answers: Some(7) }
+    fn new_entry(kind: EntryKind) -> NewEntry {
+        NewEntry { kind, mission: on(1), to: None, text: "t".into(), answers: None }
+    }
+
+    fn entry(kind: EntryKind, mission_seed: Option<u32>) -> Entry {
+        Entry { id: 1, deployment: "r".into(), at_ms: 0, mission: mission_seed.map(test_mission_id), from: "builder".into(), to: None, kind, text: "ok".into(), answers: Some(7) }
     }
 
     #[test]
@@ -135,10 +140,10 @@ mod tests {
     #[test]
     fn an_answer_goes_to_the_asker_on_their_mission() {
         let answer = NewEntry { mission: None, answers: Some(5), ..new_entry(EntryKind::Answer) };
-        let facts = RoutingFacts { question: Some(("planner".into(), Some(3))), ..Default::default() };
+        let facts = RoutingFacts { question: Some(("planner".into(), Some(test_mission_id(3)))), ..Default::default() };
         let routed = route_entry(answer, facts).unwrap();
         assert_eq!(routed.to.as_deref(), Some("planner"));
-        assert_eq!(routed.mission, Some(3));
+        assert_eq!(routed.mission, on(3));
     }
 
     #[test]
@@ -175,20 +180,21 @@ mod tests {
     fn an_answer_on_a_finished_mission_is_logged_but_goes_to_no_one() {
         let mut answer = new_entry(EntryKind::Answer);
         answer.answers = Some(7);
-        let facts = RoutingFacts { question: Some(("shipper-3".into(), Some(30))), question_mission_is_done: true, ..Default::default() };
+        let facts = RoutingFacts { question: Some(("shipper-3".into(), Some(test_mission_id(30)))), question_mission_is_done: true, ..Default::default() };
         let routed = route_entry(answer, facts).unwrap();
         assert_eq!(routed.to, None);
-        assert_eq!(routed.mission, Some(1));
+        assert_eq!(routed.mission, on(1));
     }
 
     #[test]
     fn a_message_to_a_bare_name_goes_to_the_copy_on_the_mission() {
-        let sessions = [("shipper".to_string(), Some(28)), ("shipper-2".to_string(), Some(29)), ("shipper-3".to_string(), Some(30))];
-        assert_eq!(copy_on_mission("shipper", Some(29), &sessions), Some("shipper-2".into()));
-        assert_eq!(copy_on_mission("shipper", Some(28), &sessions), None);
-        assert_eq!(copy_on_mission("shipper-3", Some(29), &sessions), None);
+        let working = |position: &str, number: u32| (position.to_string(), Some(test_mission_id(number)));
+        let sessions = [working("shipper", 28), working("shipper-2", 29), working("shipper-3", 30)];
+        assert_eq!(copy_on_mission("shipper", Some(&test_mission_id(29)), &sessions), Some("shipper-2".into()));
+        assert_eq!(copy_on_mission("shipper", Some(&test_mission_id(28)), &sessions), None);
+        assert_eq!(copy_on_mission("shipper-3", Some(&test_mission_id(29)), &sessions), None);
         assert_eq!(copy_on_mission("shipper", None, &sessions), None);
-        assert_eq!(copy_on_mission("shipper", Some(31), &sessions), None);
+        assert_eq!(copy_on_mission("shipper", Some(&test_mission_id(31)), &sessions), None);
         let mut message = new_entry(EntryKind::Message);
         message.to = Some("shipper".into());
         let facts = RoutingFacts { mission_copy: Some("shipper-2".into()), ..Default::default() };
@@ -197,20 +203,21 @@ mod tests {
 
     #[test]
     fn a_message_without_a_mission_takes_the_receiving_sessions() {
-        let facts = RoutingFacts { recipient_mission: Some(57), ..Default::default() };
+        let facts = RoutingFacts { recipient_mission: Some(test_mission_id(57)), ..Default::default() };
         let message = NewEntry { mission: None, to: Some("shipper".into()), ..new_entry(EntryKind::Message) };
-        assert_eq!(route_entry(message.clone(), facts).unwrap().mission, Some(57));
-        let named = NewEntry { mission: Some(3), ..message.clone() };
-        let facts = RoutingFacts { recipient_mission: Some(57), ..Default::default() };
-        assert_eq!(route_entry(named, facts).unwrap().mission, Some(3));
+        assert_eq!(route_entry(message.clone(), facts).unwrap().mission, on(57));
+        let named = NewEntry { mission: on(3), ..message.clone() };
+        let facts = RoutingFacts { recipient_mission: Some(test_mission_id(57)), ..Default::default() };
+        assert_eq!(route_entry(named, facts).unwrap().mission, on(3));
         assert_eq!(route_entry(message, RoutingFacts::default()).unwrap().mission, None);
     }
 
     #[test]
     fn deliveries_say_who_and_what() {
-        assert_eq!(delivery_text(&entry(EntryKind::Handoff, Some(2))), "[legion] builder handed off mission 2: ok");
+        assert_eq!(delivery_text(&entry(EntryKind::Handoff, Some(2))), "[legion] builder handed off mission 000002: ok");
         assert_eq!(delivery_text(&entry(EntryKind::Message, None)), "[legion] Message from builder: ok");
-        assert_eq!(delivery_text(&entry(EntryKind::Message, Some(2))), "[legion] Message from builder (mission 2): ok");
+        assert_eq!(delivery_text(&entry(EntryKind::Message, Some(2))), "[legion] Message from builder (mission 000002): ok");
+        assert_eq!(delivery_text(&entry(EntryKind::MissionAdded, Some(2))), "[legion] New mission 000002: ok. Read it with the mission_read tool.");
         assert_eq!(delivery_text(&entry(EntryKind::Answer, None)), "[legion] The admin answered your #7: ok");
         assert_eq!(delivery_text(&entry(EntryKind::Announcement, None)), "[legion] Heads-up, no reply needed: ok");
     }

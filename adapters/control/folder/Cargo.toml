@@ -1,0 +1,7 @@
+[package]
+name = "legion-control-folder"
+version = "0.1.0"
+edition = "2021"
+description = "Legion's folder control adapter: missions dropped into a folder as Markdown files."
+
+[dependencies]

@@ -30,6 +30,7 @@ async fn a_message_reaches_the_sessions_server_and_is_retried_until_taken() {
     let deployment = legion.start_deployment_with_a_mission().await;
     legion.set_operator_model("fake-model").await;
     legion.start_operator(&deployment).await.unwrap();
+    let mission = legion.first_mission(&deployment).await;
 
     let launch = legion.record_of(OPERATOR);
     let port: u16 = argument_after(&launch, "--port").parse().unwrap();
@@ -38,7 +39,7 @@ async fn a_message_reaches_the_sessions_server_and_is_retried_until_taken() {
     let is_failing = Arc::new(AtomicBool::new(true));
     let prompts = Arc::new(Mutex::new(Vec::new()));
     serve_opencode(port, argument_after(&launch, "--session"), is_failing.clone(), prompts.clone());
-    let entry = NewEntry { kind: EntryKind::Message, mission: Some(1), to: Some(OPERATOR.into()), text: MESSAGE.into(), answers: None };
+    let entry = NewEntry { kind: EntryKind::Message, mission: Some(mission.into()), to: Some(OPERATOR.into()), text: MESSAGE.into(), answers: None };
     legion.send(Command::Post { deployment: deployment.clone(), entry }).await;
 
     wait_for(|| (times_seen(&prompts) >= 1).then_some(()));

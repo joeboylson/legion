@@ -6,14 +6,14 @@ mod common;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
 use common::{argument_after, opencode_like_template, serve_opencode, wait_for, ThrowawayLegion, OPERATOR};
-use legion_proto::{Command, EntryKind, NewEntry};
+use legion_proto::{Command, EntryKind, MissionId, NewEntry};
 
 fn interrupts(requests: &Mutex<Vec<String>>) -> usize {
     requests.lock().unwrap().iter().filter(|request| request.starts_with("POST /api/session/ses_1/interrupt ")).count()
 }
 
-fn post(kind: EntryKind, to: Option<&str>, text: &str) -> NewEntry {
-    NewEntry { kind, mission: Some(1), to: to.map(str::to_string), text: text.into(), answers: None }
+fn post(mission: &MissionId, kind: EntryKind, to: Option<&str>, text: &str) -> NewEntry {
+    NewEntry { kind, mission: Some(mission.tail().into()), to: to.map(str::to_string), text: text.into(), answers: None }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -33,20 +33,21 @@ async fn a_handoff_ends_the_turn_and_a_send_to_nobody_fails() {
     let port: u16 = argument_after(&launch, "--port").parse().unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     serve_opencode(port, argument_after(&launch, "--session"), Arc::new(AtomicBool::new(false)), requests.clone());
+    let mission = legion.first_mission(&deployment).await;
     let mut session = legion.client_as(&deployment, OPERATOR).await;
 
-    session.ask(Command::Post { deployment: deployment.clone(), entry: post(EntryKind::Note, None, "working") }).await.unwrap();
+    session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Note, None, "working") }).await.unwrap();
     assert_eq!(interrupts(&requests), 0, "a note doesn't end the turn");
-    session.ask(Command::Post { deployment: deployment.clone(), entry: post(EntryKind::Handoff, None, "→ done: built") }).await.unwrap();
+    session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Handoff, None, "→ done: built") }).await.unwrap();
     wait_for(|| (interrupts(&requests) == 1).then_some(()));
     wait_for(|| requests.lock().unwrap().iter().find(|request| request.starts_with("PATCH /api/session/ses_1/inbox/msg_parked ")).cloned());
 
-    let refused = session.ask(Command::Post { deployment: deployment.clone(), entry: post(EntryKind::Message, Some("ghost"), "hello?") }).await.unwrap_err();
+    let refused = session.ask(Command::Post { deployment: deployment.clone(), entry: post(&mission, EntryKind::Message, Some("ghost"), "hello?") }).await.unwrap_err();
     assert_eq!(refused, "ghost isn't running: hand off to it instead, or ask the commander to start it");
     let log = legion.send(Command::Log { deployment: deployment.clone(), filter: Default::default() }).await;
     let legion_proto::Reply::Entries { entries } = log else { panic!("no log") };
     assert!(entries.iter().any(|entry| entry.kind == EntryKind::Note && entry.text.contains("message to ghost wasn't sent")), "{entries:?}");
     let refusal_note = entries.iter().find(|entry| entry.text.contains("message to ghost wasn't sent")).unwrap();
-    assert_eq!(refusal_note.mission, Some(1), "the note says which mission it was about");
+    assert_eq!(refusal_note.mission, Some(mission), "the note says which mission it was about");
     assert!(!entries.iter().any(|entry| entry.text == "hello?"), "the refused message isn't logged as sent");
 }

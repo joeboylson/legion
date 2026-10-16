@@ -19,6 +19,7 @@ mod check_ins;
 mod claude_version;
 mod constants;
 mod context_handover;
+mod control_adapters;
 mod daemon;
 mod entry_filter;
 mod entry_routing;
@@ -32,6 +33,7 @@ mod lean_prompt;
 mod log_commands;
 mod machine_settings;
 mod mission_commands;
+mod mission_keys;
 mod mission_parts;
 mod mission_status;
 mod model_choice;
@@ -70,6 +72,7 @@ mod shared_tools;
 mod stalled_work;
 mod state_lookup;
 mod store;
+mod store_migration;
 mod terminal_key;
 mod team_changes;
 mod tool_sharing;
@@ -86,7 +89,7 @@ use tokio::{
 
 use crate::{
     claude_version::{check_claude_supported, version_label},
-    constants::{IDLE_CONNECTION_LIMIT, SHUTDOWN_DRAIN_LIMIT, OPENCODE_DELIVERY_INTERVAL, OPENCODE_STATE_INTERVAL, SETUP_WATCH_INTERVAL, WAITING_SESSIONS_CHECK_INTERVAL},
+    constants::{CONTROL_ADAPTERS_INTERVAL, IDLE_CONNECTION_LIMIT, SHUTDOWN_DRAIN_LIMIT, OPENCODE_DELIVERY_INTERVAL, OPENCODE_STATE_INTERVAL, SETUP_WATCH_INTERVAL, WAITING_SESSIONS_CHECK_INTERVAL},
     daemon::{Config, Daemon},
     machine_settings::read_machine_settings,
     server::{claim_socket, router},
@@ -192,6 +195,16 @@ async fn run() -> Result<(), String> {
             let looking_daemon = watching_daemon.clone();
             let previous = std::mem::take(&mut last_look);
             last_look = tokio::task::spawn_blocking(move || looking_daemon.report_setup_changes(&previous)).await.unwrap_or_default();
+        }
+    });
+
+    let controlling_daemon = daemon.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(CONTROL_ADAPTERS_INTERVAL);
+        loop {
+            interval.tick().await;
+            let looking_daemon = controlling_daemon.clone();
+            let _ = tokio::task::spawn_blocking(move || looking_daemon.run_control_adapters()).await;
         }
     });
 

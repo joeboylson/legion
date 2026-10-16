@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use legion_proto::{role_of_position, Activity, Caller, Command, Entry, Event, NewEntry, Reply, SessionInfo, HUMAN, LEGION};
+use legion_proto::{role_of_position, Activity, Caller, Command, Entry, Event, MissionId, NewEntry, Reply, SessionInfo, HUMAN, LEGION};
 use tokio::sync::broadcast;
 
 use crate::context_handover::{note_request, on_turn_end, HandoverAction};
@@ -52,7 +52,7 @@ pub struct Daemon {
 pub fn pending_entries(state: &State, session_id: &str) -> Result<Option<Vec<Entry>>, String> {
     let Some(session) = state.sessions.get(session_id) else { return Ok(None) };
     let (folder_index, _) = state.find_deployment(&session.deployment)?;
-    state.folders[folder_index].store.undelivered_entries(&session.deployment, &session.position, session.mission).map(Some)
+    state.folders[folder_index].store.undelivered_entries(&session.deployment, &session.position, session.mission.as_ref()).map(Some)
 }
 
 /// Records that these entries reached the session, and whether its next
@@ -90,7 +90,7 @@ pub struct State {
 pub struct PendingRestore {
     pub deployment: String,
     pub position: String,
-    pub mission: u32,
+    pub mission: MissionId,
     pub part: Option<u32>,
 }
 
@@ -215,7 +215,7 @@ impl Daemon {
         let (info, logged, finished_turn, handover) = change;
         self.announce_session(&info);
         if let Some((kind, text)) = logged {
-            let entry = NewEntry { kind, mission: info.mission, to: Some(HUMAN.into()), text, answers: None };
+            let entry = NewEntry { kind, mission: info.mission.clone().map(String::from), to: Some(HUMAN.into()), text, answers: None };
             if let Err(error) = self.post_entry(&info.deployment, &info.position, entry) {
                 eprintln!("{LEGION}d: {error}");
             }
@@ -234,8 +234,8 @@ impl Daemon {
     }
 
     fn ask_for_handover_note(&self, info: &SessionInfo, percent: u8, clear_at: u8) {
-        let text = note_request(&info.position, info.mission, percent, clear_at);
-        let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission, to: Some(info.position.clone()), text, answers: None };
+        let text = note_request(&info.position, info.mission.as_ref(), percent, clear_at);
+        let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission.clone().map(String::from), to: Some(info.position.clone()), text, answers: None };
         if let Err(error) = self.post_entry(&info.deployment, LEGION, entry) {
             eprintln!("{LEGION}d: {error}");
         }
@@ -247,7 +247,7 @@ impl Daemon {
         let mut state = self.state.lock().unwrap();
         let Some(session) = state.sessions.get_mut(session_id) else { return };
         let was_wrapped_up_mid_turn = session.wrap_up.is_some();
-        let (deployment, position, mission) = (session.deployment.clone(), session.position.clone(), session.mission);
+        let (deployment, position, mission) = (session.deployment.clone(), session.position.clone(), session.mission.clone().map(String::from));
         if let Err(error) = session.stop(RESTARTED_FRESH_REASON) {
             eprintln!("{LEGION}d: {error}");
         }
@@ -276,7 +276,7 @@ impl Daemon {
                 .collect::<Vec<_>>()
         };
         let Some(text) = unreported_turn_message(&info.position, &reported_kinds, answer) else { return };
-        let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission, to: Some(legion_proto::COMMANDER.into()), text, answers: None };
+        let entry = NewEntry { kind: legion_proto::EntryKind::Message, mission: info.mission.clone().map(String::from), to: Some(legion_proto::COMMANDER.into()), text, answers: None };
         if let Err(error) = self.post_entry(&info.deployment, LEGION, entry) {
             eprintln!("{LEGION}d: {error}");
         }
@@ -290,6 +290,12 @@ impl Daemon {
         let deployment = state.sessions[session_id].deployment.clone();
         mark_handed(&mut state, &deployment, session_id, &entries)?;
         Ok(Some(entries.iter().map(delivery_text).collect()))
+    }
+
+    /// The mission a person or operator names, by its ID or the end of it.
+    /// Holds the lock only while it looks.
+    pub fn resolve_mission(&self, deployment_key: &str, mission_key: &str) -> Result<MissionId, String> {
+        self.state.lock().unwrap().resolve_mission(deployment_key, mission_key)
     }
 
     /// A session may only act within its own deployment, and only as its role allows.
@@ -334,11 +340,13 @@ impl Daemon {
             Command::DeploymentRepipe { deployment, pipeline } => self.repipe_deployment(&deployment, &pipeline),
             Command::MissionAdd { deployment, title, body } => self.add_mission(&deployment, &title, &body),
             Command::MissionList { deployment } => self.list_missions(&deployment),
-            Command::MissionRead { deployment, mission } => self.read_mission(&deployment, mission),
-            Command::MissionFinish { deployment, mission } => self.finish_mission(&deployment, mission),
-            Command::MissionMarkDone { deployment, mission, why } => self.mark_mission_done(&deployment, &author, mission, &why),
+            Command::MissionRead { deployment, mission } => self.read_mission(&deployment, &self.resolve_mission(&deployment, &mission)?),
+            Command::MissionFinish { deployment, mission } => self.finish_mission(&deployment, &self.resolve_mission(&deployment, &mission)?),
+            Command::MissionMarkDone { deployment, mission, why } => self.mark_mission_done(&deployment, &author, &self.resolve_mission(&deployment, &mission)?, &why),
             Command::SessionStart { deployment, operator, mission, part } => {
-                self.start_session_on(&deployment, StartRequest { operator: &operator, mission, part, position: None, starter: &author, first_prompt: None })
+                let mission = mission.map(|key| self.resolve_mission(&deployment, &key)).transpose()?;
+                let request = StartRequest { operator: &operator, mission: mission.as_ref(), part, position: None, starter: &author, first_prompt: None };
+                self.start_session_on(&deployment, request)
             }
             Command::SessionStop { deployment, position } => self.stop_session(&deployment, &position),
             Command::SessionList { deployment } => self.list_sessions(deployment.as_deref()),
@@ -346,10 +354,13 @@ impl Daemon {
             Command::Key { deployment, position, key } => self.press_key(&deployment, &position, &key),
             Command::Input { deployment, position, text } => self.type_input(&deployment, &position, &text),
             Command::Post { deployment, entry } => self.post_from_caller(&deployment, &author, entry),
-            Command::Log { deployment, filter } => self.read_log(&deployment, &filter),
+            Command::Log { deployment, filter } => {
+                let mission = filter.mission.as_ref().map(|key| self.resolve_mission(&deployment, key)).transpose()?;
+                self.read_log(&deployment, &legion_proto::LogFilter { mission: mission.map(String::from), ..filter })
+            }
             Command::ToolShare { deployment, file, summary } => self.share_tool(&deployment, &author, &file, &summary),
-            Command::MissionSplit { deployment, mission, parts } => self.split_mission(&deployment, mission, &parts),
-            Command::PartFinish { deployment, mission, part, note } => self.finish_part(&deployment, &author, mission, part, &note),
+            Command::MissionSplit { deployment, mission, parts } => self.split_mission(&deployment, &self.resolve_mission(&deployment, &mission)?, &parts),
+            Command::PartFinish { deployment, mission, part, note } => self.finish_part(&deployment, &author, &self.resolve_mission(&deployment, &mission)?, part, &note),
             Command::Callout { deployment, text } => self.call_out(&deployment, &author, &text),
             Command::CalloutList { deployment } => self.list_callouts(&deployment),
             Command::ToolboxRead { deployment, tool } => self.read_toolbox(&deployment, tool.as_deref()),

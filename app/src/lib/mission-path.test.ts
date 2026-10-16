@@ -4,7 +4,7 @@ import type { Entry } from '@/generated/Entry'
 
 import { missionPath } from './mission-path'
 
-const entry = (id: number, from: string, kind: Entry['kind'], text = ''): Entry => ({ id, deployment: 'd', at_ms: id, mission: 7, from, to: null, kind, text, answers: null })
+const entry = (id: number, from: string, kind: Entry['kind'], text = ''): Entry => ({ id, deployment: 'd', at_ms: id, mission: '01JA2B3C4D5E6F7G8H9J000007', from, to: null, kind, text, answers: null })
 
 describe('a mission’s way', () => {
   it('reads each status change as a step, and skips the rest', () => {

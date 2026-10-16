@@ -61,7 +61,7 @@ pub fn mission(briefing: &MissionBriefing, naming: &ToolNaming) -> String {
         0 => "What's happened on it so far:".to_string(),
         _ => format!("What's happened on it so far (the newest {}; the other {earlier} and the full notes are in {}):", newest.len(), naming.mention("log")),
     };
-    format!("Your mission is #{}:\n{body}\n\n{heading}\n{}", briefing.number, bulleted(newest.iter().map(history_line), "Nothing yet."))
+    format!("Your mission is #{}:\n{body}\n\n{heading}\n{}", briefing.mission.tail(), bulleted(newest.iter().map(history_line), "Nothing yet."))
 }
 
 #[cfg(test)]
@@ -69,9 +69,10 @@ mod tests {
     use legion_proto::EntryKind;
 
     use super::*;
+    use crate::ids::test_mission_id;
 
     fn entry(text: &str) -> Entry {
-        Entry { id: 1, deployment: "abc".into(), at_ms: 0, mission: Some(3), from: "builder".into(), to: None, kind: EntryKind::Note, text: text.into(), answers: None }
+        Entry { id: 1, deployment: "abc".into(), at_ms: 0, mission: Some(test_mission_id(3)), from: "builder".into(), to: None, kind: EntryKind::Note, text: text.into(), answers: None }
     }
 
     #[test]
@@ -99,8 +100,8 @@ mod tests {
     #[test]
     fn mission_history_keeps_the_newest_entries_cut_short() {
         let history: Vec<Entry> = (0..8).map(|number| entry(&format!("note {number} {}", "word ".repeat(400)))).collect();
-        let told = mission(&MissionBriefing { number: 3, body: "Make it work", history: &history }, &ToolNaming::Pattern("legion_{tool}".into()));
-        assert!(told.starts_with("Your mission is #3:\nMake it work\n\nWhat's happened on it so far (the newest 5; the other 3 and the full notes are in the log tool):"));
+        let told = mission(&MissionBriefing { mission: &test_mission_id(3), body: "Make it work", history: &history }, &ToolNaming::Pattern("legion_{tool}".into()));
+        assert!(told.starts_with("Your mission is #000003:\nMake it work\n\nWhat's happened on it so far (the newest 5; the other 3 and the full notes are in the log tool):"));
         assert!(!told.contains("note 2 "));
         assert!(told.contains("note 3 ") && told.contains("note 7 "));
         assert!(told.len() < 5 * (HISTORY_ENTRY_LIMIT + 60) + 400);
@@ -108,15 +109,15 @@ mod tests {
 
     #[test]
     fn a_short_history_is_told_whole() {
-        let told = mission(&MissionBriefing { number: 3, body: "Make it work", history: &[entry("done")] }, &ToolNaming::Command);
+        let told = mission(&MissionBriefing { mission: &test_mission_id(3), body: "Make it work", history: &[entry("done")] }, &ToolNaming::Command);
         assert!(told.ends_with("What's happened on it so far:\n- builder: note done"));
-        assert!(mission(&MissionBriefing { number: 3, body: "x", history: &[] }, &ToolNaming::Command).ends_with("Nothing yet."));
+        assert!(mission(&MissionBriefing { mission: &test_mission_id(3), body: "x", history: &[] }, &ToolNaming::Command).ends_with("Nothing yet."));
     }
 
     #[test]
     fn a_long_mission_points_to_the_tool_that_reads_it() {
         let body = "word ".repeat(MISSION_LIMIT);
-        let told = mission(&MissionBriefing { number: 3, body: &body, history: &[] }, &ToolNaming::Command);
+        let told = mission(&MissionBriefing { mission: &test_mission_id(3), body: &body, history: &[] }, &ToolNaming::Command);
         assert!(told.contains("Read all of it with the `legion mission-read` command."));
         assert!(told.len() < MISSION_LIMIT + 300);
     }

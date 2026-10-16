@@ -9,7 +9,7 @@ use std::{
     time::Instant,
 };
 
-use legion_proto::{Activity, SessionInfo, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET, LEGION};
+use legion_proto::{Activity, MissionId, SessionInfo, ENV_DEPLOYMENT, ENV_POSITION, ENV_SOCKET, LEGION};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
 use crate::{
@@ -34,7 +34,7 @@ use crate::{
 pub struct Session {
     pub deployment: String,
     pub position: String,
-    pub mission: Option<u32>,
+    pub mission: Option<MissionId>,
     /// The part of its mission it works on, if the mission is split.
     pub part: Option<u32>,
     pub activity: Activity,
@@ -87,7 +87,7 @@ impl Session {
         SessionInfo {
             deployment: self.deployment.clone(),
             position: self.position.clone(),
-            mission: self.mission,
+            mission: self.mission.clone(),
             activity: self.activity,
             can_see_state: self.can_see_state,
             detail: self.detail.clone(),
@@ -158,7 +158,7 @@ pub fn history_of(screen: &mut vt100::Parser) -> String {
 pub struct SpawnRequest {
     pub deployment: String,
     pub position: String,
-    pub mission: Option<u32>,
+    pub mission: Option<MissionId>,
     pub part: Option<u32>,
     pub working_folder: PathBuf,
     pub program: SessionProgram,
@@ -305,7 +305,7 @@ pub fn spawn_session(daemon: &Arc<Daemon>, request: SpawnRequest) -> Result<Sess
     };
     let info = session.info();
     let reports_itself = session.reports_itself;
-    let running = RunningSession { deployment: info.deployment.clone(), position: info.position.clone(), mission: info.mission, part: info.part, session_id: session_id.clone() };
+    let running = RunningSession { deployment: info.deployment.clone(), position: info.position.clone(), mission: info.mission.clone(), part: info.part, session_id: session_id.clone() };
     {
         let mut state = daemon.state.lock().unwrap();
         state.sessions.insert(session_id.clone(), session);

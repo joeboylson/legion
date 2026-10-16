@@ -27,7 +27,8 @@ async fn start_session(name: &str) -> (ThrowawayLegion, String, u16, String) {
 }
 
 async fn say(legion: &mut ThrowawayLegion, deployment: &str, text: &str) {
-    let entry = NewEntry { kind: EntryKind::Message, mission: Some(1), to: Some(OPERATOR.into()), text: text.into(), answers: None };
+    let mission = legion.first_mission(deployment).await;
+    let entry = NewEntry { kind: EntryKind::Message, mission: Some(mission.into()), to: Some(OPERATOR.into()), text: text.into(), answers: None };
     legion.send(Command::Post { deployment: deployment.into(), entry }).await;
 }
 

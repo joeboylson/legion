@@ -9,6 +9,7 @@ axum = { version = "0.8", features = ["ws"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "server", "service", "http1", "tokio"] }
+legion-control-folder = { path = "../../adapters/control/folder" }
 legion-proto = { path = "../legion-proto" }
 portable-pty = "0.9"
 rusqlite = { version = "0.37", features = ["bundled"] }
@@ -18,6 +19,7 @@ serde_path_to_error = "0.1.20"
 serde_yaml = "0.9"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }
 tower-http = { version = "0.6", features = ["fs", "set-header", "timeout"] }
+ulid = "=1.1.3"
 vt100 = "0.15"
 
 [dev-dependencies]

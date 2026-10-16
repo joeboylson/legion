@@ -4,6 +4,7 @@
 import type { DecisionDetail } from '@/generated/DecisionDetail'
 import type { Entry } from '@/generated/Entry'
 import type { Mission } from '@/generated/Mission'
+import type { MissionId } from '@/generated/MissionId'
 import type { Deployment } from '@/generated/Deployment'
 import type { SessionInfo } from '@/generated/SessionInfo'
 
@@ -34,7 +35,7 @@ export type Escalation = {
   // Left from a closed deployment: there to read, with no one to answer.
   isClosed: boolean
   position?: string
-  mission?: number
+  mission?: MissionId
   questionId?: number
   text: string
 }
@@ -107,11 +108,11 @@ const blockedItems = (snapshot: DeploymentSnapshot): ItemInDeployment[] =>
   snapshot.missions
     .filter(mission => mission.status === 'blocked')
     .map(mission => ({
-      key: `blocked:${snapshot.deployment.id}:${mission.number}`,
+      key: `blocked:${snapshot.deployment.id}:${mission.id}`,
       kind: 'blocked',
       deploymentId: snapshot.deployment.id,
       deploymentName: snapshot.deployment.name,
-      mission: mission.number,
+      mission: mission.id,
       text: mission.title,
     }))
 

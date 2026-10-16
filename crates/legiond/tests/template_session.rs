@@ -49,15 +49,16 @@ async fn a_template_session_starts_its_filled_command() {
 
     legion.set_operator_model("fake-model").await;
     legion.start_operator(&deployment).await.unwrap();
-    let launch = legion.normalized(&legion.record_of(OPERATOR), &deployment);
+    let mission = legion.first_mission(&deployment).await;
+    let launch = legion.normalized(&legion.record_of(OPERATOR), &deployment, &mission);
     let lines: Vec<&str> = launch.lines().collect();
     let has = |line: &str| lines.contains(&line);
 
-    assert!(has("cwd: <home>/.local/share/legion/folders/repo-<id>/worktrees/0001-tiny"), "{launch}");
+    assert!(has("cwd: <home>/.local/share/legion/folders/repo-<id>/worktrees/<mission>-tiny"), "{launch}");
     let arguments: Vec<&str> = lines.iter().filter_map(|line| line.strip_prefix("arg: ")).collect();
     assert_eq!(arguments[..3], ["--model", "fake-model/fake-1", "--port"], "{launch}");
     assert!(arguments[3].parse::<u16>().is_ok_and(|port| port > 0), "{launch}");
-    assert_eq!(arguments[4..], ["--prompt", "Start on mission 1."], "no permission mode leaves --mode out: {launch}");
+    assert_eq!(arguments[4..], ["--prompt", "Start on mission <mission>."], "no permission mode leaves --mode out: {launch}");
 
     [
         "env: LEGION_DEPLOYMENT=<deployment>",
@@ -69,7 +70,7 @@ async fn a_template_session_starts_its_filled_command() {
         "env: FAKE_CONFIG=<home>/.local/share/legion/prompts/<deployment>-echoer.fake.json",
         "env: FAKE_TOOLS=<home>/.local/share/legion/prompts/<deployment>-echoer.tools.json",
         r#"  "address": "http://fake:1/v1","#,
-        r#"  "folder": "<home>/.local/share/legion/folders/repo-<id>/worktrees/0001-tiny","#,
+        r#"  "folder": "<home>/.local/share/legion/folders/repo-<id>/worktrees/<mission>-tiny","#,
         r#"  "system": "{file:<home>/.local/share/legion/prompts/<deployment>-echoer.md}""#,
         r#"      "<bin>/legion","#,
     ]

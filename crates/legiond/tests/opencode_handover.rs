@@ -30,6 +30,7 @@ async fn a_full_opencode_conversation_writes_a_note_and_starts_again() {
     let deployment = legion.start_deployment_with_a_mission().await;
     legion.set_operator_model("fake-model").await;
     legion.start_operator(&deployment).await.unwrap();
+    let mission = legion.first_mission(&deployment).await;
 
     let launch = legion.record_of(OPERATOR);
     let port: u16 = argument_after(&launch, "--port").parse().unwrap();
@@ -46,13 +47,13 @@ async fn a_full_opencode_conversation_writes_a_note_and_starts_again() {
     is_running.store(false, Ordering::SeqCst);
 
     let fresh = wait_for(|| std::fs::read_to_string(legion.out.join(format!("{OPERATOR}.txt"))).ok().filter(|record| record.contains("fresh conversation")));
-    assert!(fresh.contains("Read your 'Handoff:' note in mission 1"), "{fresh}");
+    assert!(fresh.contains(&format!("Read your 'Handoff:' note in mission {}", mission.tail())), "{fresh}");
 
     // The fresh session's server lists its conversation late; a message sent at once still arrives.
     let fresh_prompts = Arc::new(Mutex::new(Vec::new()));
     let fresh_port: u16 = argument_after(&fresh, "--port").parse().unwrap();
     serve_opencode_listing_late(fresh_port, argument_after(&fresh, "--session"), Arc::new(AtomicUsize::new(3)), Arc::new(Mutex::new("ses_1".into())), fresh_prompts.clone());
-    let entry = NewEntry { kind: EntryKind::Message, mission: Some(1), to: Some(OPERATOR.into()), text: "after the handover".into(), answers: None };
+    let entry = NewEntry { kind: EntryKind::Message, mission: Some(mission.into()), to: Some(OPERATOR.into()), text: "after the handover".into(), answers: None };
     legion.send(Command::Post { deployment, entry }).await;
     wait_for(|| fresh_prompts.lock().unwrap().iter().any(|request| request.contains("after the handover")).then_some(()));
 }

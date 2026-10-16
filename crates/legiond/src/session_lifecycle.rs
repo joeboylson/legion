@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, sync::{atomic::Ordering, Arc}, time::Duration};
 
-use legion_proto::{role_of_position, EntryKind, LogFilter, NewEntry, Role, COMMANDER, HUMAN, LEGION, STRATEGIST};
+use legion_proto::{role_of_position, EntryKind, LogFilter, MissionId, NewEntry, Role, COMMANDER, HUMAN, LEGION, STRATEGIST};
 
 use crate::{
     stalled_work::{stall_reminder, stalls, works_on_mission, MissionView, Stall},
@@ -32,16 +32,16 @@ fn restarts_fresh(handover: HandoverPhase, stopped_because: Option<&str>, is_dep
     handover == HandoverPhase::Restarting && is_deployment_open && stopped_because != Some(DEPLOYMENT_CLOSED_REASON)
 }
 
-fn entry(kind: EntryKind, to: Option<&str>, mission: Option<u32>, text: String) -> NewEntry {
-    NewEntry { kind, mission, to: to.map(String::from), text, answers: None }
+fn entry(kind: EntryKind, to: Option<&str>, mission: Option<&MissionId>, text: String) -> NewEntry {
+    NewEntry { kind, mission: mission.map(|on| on.as_str().into()), to: to.map(String::from), text, answers: None }
 }
 
 /// Ends every session working on the mission, on purpose: none of them is
 /// treated as a crash or brought back.
-pub fn end_mission_sessions(sessions: &mut HashMap<String, Session>, deployment_id: &str, mission: u32) -> Result<(), String> {
+pub fn end_mission_sessions(sessions: &mut HashMap<String, Session>, deployment_id: &str, mission: &MissionId) -> Result<(), String> {
     sessions
         .values_mut()
-        .filter(|session| session.deployment == deployment_id && session.mission == Some(mission))
+        .filter(|session| session.deployment == deployment_id && session.mission.as_ref() == Some(mission))
         .try_for_each(|session| session.stop(MISSION_FINISHED_REASON))
 }
 
@@ -93,7 +93,7 @@ impl Daemon {
         // Said in the log so the next session of the position carries over what this one hadn't taken.
         let cut_off_by_shutdown = self.is_shutting_down.load(Ordering::SeqCst).then_some(LEGIOND_STOPPED_REASON);
         let ended_text = ended_text(&session.position, session.stopped_because.as_deref().or(cut_off_by_shutdown), how_it_ended);
-        self.post_legion_entry(&session.deployment, entry(EntryKind::SessionEnded, Some(&session.position), session.mission, ended_text));
+        self.post_legion_entry(&session.deployment, entry(EntryKind::SessionEnded, Some(&session.position), session.mission.as_ref(), ended_text));
         let is_deployment_open = self.state.lock().unwrap().find_open_deployment(&session.deployment).is_ok();
         if restarts_fresh(session.handover, session.stopped_because.as_deref(), is_deployment_open) {
             return self.start_fresh(session);
@@ -103,9 +103,9 @@ impl Daemon {
             return;
         }
         if session.position != COMMANDER {
-            let holding = session.mission.map(|mission| format!(" while holding mission {mission}")).unwrap_or_default();
+            let holding = session.mission.as_ref().map(|mission| format!(" while holding mission {}", mission.tail())).unwrap_or_default();
             let text = format!("{}'s session ended by itself{holding}. Start it again if there's still work for it.", session.position);
-            self.post_legion_entry(&session.deployment, entry(EntryKind::Message, Some(COMMANDER), session.mission, text));
+            self.post_legion_entry(&session.deployment, entry(EntryKind::Message, Some(COMMANDER), session.mission.as_ref(), text));
             return;
         }
         let now = now_ms();
@@ -131,7 +131,7 @@ impl Daemon {
 
     /// Starts a position again, under the same name, after it handed over a full conversation.
     fn start_fresh(self: &Arc<Self>, session: &Session) {
-        let mission = if session.position == COMMANDER { None } else { session.mission };
+        let mission = if session.position == COMMANDER { None } else { session.mission.as_ref() };
         let request = StartRequest {
             operator: operator_of_position(&session.position),
             mission,
@@ -141,8 +141,8 @@ impl Daemon {
             first_prompt: Some(fresh_start_prompt(mission)),
         };
         let fresh_entry = match self.start_session_on(&session.deployment, request) {
-            Ok(_) => entry(EntryKind::Note, None, session.mission, format!("{}'s conversation was full; Legion started it again fresh", session.position)),
-            Err(error) => entry(EntryKind::Note, Some(HUMAN), session.mission, format!("couldn't start {} again after its handover: {error}", session.position)),
+            Ok(_) => entry(EntryKind::Note, None, session.mission.as_ref(), format!("{}'s conversation was full; Legion started it again fresh", session.position)),
+            Err(error) => entry(EntryKind::Note, Some(HUMAN), session.mission.as_ref(), format!("couldn't start {} again after its handover: {error}", session.position)),
         };
         self.post_legion_entry(&session.deployment, fresh_entry);
     }
@@ -150,7 +150,7 @@ impl Daemon {
     /// Tells the admin about sessions whose add-on hasn't reported in time,
     /// once each.
     pub fn report_sessions_stuck_starting(&self) {
-        let stuck: Vec<(legion_proto::SessionInfo, Option<u32>)> = {
+        let stuck: Vec<(legion_proto::SessionInfo, Option<MissionId>)> = {
             let mut state = self.state.lock().unwrap();
             state
                 .sessions
@@ -158,13 +158,13 @@ impl Daemon {
                 .filter(|session| is_stuck_starting(session.activity, session.reports_itself, session.is_reported_stuck, session.started_at.elapsed()))
                 .map(|session| {
                     session.is_reported_stuck = true;
-                    (session.info(), session.mission)
+                    (session.info(), session.mission.clone())
                 })
                 .collect()
         };
         stuck.into_iter().for_each(|(info, mission)| {
             self.announce_session(&info);
-            self.post_legion_entry(&info.deployment, entry(EntryKind::Note, Some(HUMAN), mission, stuck_starting_text(&info.position)));
+            self.post_legion_entry(&info.deployment, entry(EntryKind::Note, Some(HUMAN), mission.as_ref(), stuck_starting_text(&info.position)));
         });
     }
 
@@ -172,7 +172,7 @@ impl Daemon {
     /// a long while.
     pub fn ask_commander_to_check_in(&self) {
         let now = now_ms();
-        let due: Vec<(String, String, Option<u32>, i64)> = {
+        let due: Vec<(String, String, Option<MissionId>, i64)> = {
             let mut state = self.state.lock().unwrap();
             state
                 .sessions
@@ -182,12 +182,12 @@ impl Daemon {
                 .map(|session| {
                     session.last_check_in_ms = Some(now);
                     let working_ms = now - session.turn_started_ms.unwrap_or(now);
-                    (session.deployment.clone(), session.position.clone(), session.mission, working_ms)
+                    (session.deployment.clone(), session.position.clone(), session.mission.clone(), working_ms)
                 })
                 .collect()
         };
         due.into_iter().for_each(|(deployment, position, mission, working_ms)| {
-            self.post_legion_entry(&deployment, entry(EntryKind::Message, Some(COMMANDER), mission, check_in_request(&position, mission, working_ms)));
+            self.post_legion_entry(&deployment, entry(EntryKind::Message, Some(COMMANDER), mission.as_ref(), check_in_request(&position, mission.as_ref(), working_ms)));
         });
     }
 
@@ -223,16 +223,12 @@ impl Daemon {
                         .ok()?
                         .into_iter()
                         .map(|mission| {
-                            let handoffs = LogFilter { mission: Some(mission.number), kinds: Some(vec![EntryKind::Handoff]), ..Default::default() };
+                            let handoffs = LogFilter { mission: Some(mission.id.as_str().into()), kinds: Some(vec![EntryKind::Handoff]), ..Default::default() };
                             let handed_off_at_ms = folder.store.entries(deployment_id, &handoffs).ok().and_then(|entries| entries.last().map(|entry| entry.at_ms));
-                            MissionView {
-                                number: mission.number,
-                                status: mission.status,
-                                handed_off_at_ms,
-                                is_being_worked: deployment_sessions.iter().any(|session| {
-                                    session.mission == Some(mission.number) && works_on_mission(is_busy(session.activity), session.turn_started_ms, handed_off_at_ms)
-                                }),
-                            }
+                            let is_being_worked = deployment_sessions.iter().any(|session| {
+                                session.mission.as_ref() == Some(&mission.id) && works_on_mission(is_busy(session.activity), session.turn_started_ms, handed_off_at_ms)
+                            });
+                            MissionView { id: mission.id, status: mission.status, handed_off_at_ms, is_being_worked }
                         })
                         .collect();
                     let starter = pipeline.first.unwrap_or_else(|| "an operator".to_string());
@@ -263,7 +259,7 @@ impl Daemon {
             Err(error) => return eprintln!("{LEGION}d: {error}"),
         };
         let timeout = Duration::from_secs(timeout_minutes * SECONDS_PER_MINUTE);
-        let refused: Vec<(String, String, Option<u32>, String)> = {
+        let refused: Vec<(String, String, Option<MissionId>, String)> = {
             let mut state = self.state.lock().unwrap();
             state
                 .sessions
@@ -276,14 +272,14 @@ impl Daemon {
                     if let Err(error) = pressed {
                         eprintln!("{LEGION}d: {error}");
                     }
-                    (session.deployment.clone(), session.position.clone(), session.mission, session.detail.clone().unwrap_or_default())
+                    (session.deployment.clone(), session.position.clone(), session.mission.clone(), session.detail.clone().unwrap_or_default())
                 })
                 .collect()
         };
         refused.into_iter().for_each(|(deployment_id, position, mission, request)| {
             let (to_operator, to_commander) = refusal_messages(&position, timeout_minutes, &request);
-            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(&position), mission, to_operator));
-            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(COMMANDER), mission, to_commander));
+            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(&position), mission.as_ref(), to_operator));
+            self.post_legion_entry(&deployment_id, entry(EntryKind::Message, Some(COMMANDER), mission.as_ref(), to_commander));
         });
     }
 }

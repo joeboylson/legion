@@ -14,7 +14,7 @@ pub fn local_time(at_ms: i64, format: &str) -> String {
 /// Who, to whom, what kind, on which mission, and what it says.
 pub fn entry_body(entry: &Entry) -> String {
     let recipient = entry.to.as_ref().map(|to| format!(" → {to}")).unwrap_or_default();
-    let mission = entry.mission.map(|number| format!(" [m{number}]")).unwrap_or_default();
+    let mission = entry.mission.as_ref().map(|mission| format!(" [m{}]", mission.tail())).unwrap_or_default();
     let answering = entry.answers.map(|question| format!(" (to #{question})")).unwrap_or_default();
     format!("{}{recipient} {}{mission}{answering}: {}", entry.from, entry.kind.as_str(), entry.text)
 }
@@ -32,7 +32,7 @@ fn holder_note(mission: &Mission) -> String {
 }
 
 fn session_line(session: &SessionInfo) -> String {
-    let mission = session.mission.map(|number| format!(" mission {number}")).unwrap_or_default();
+    let mission = session.mission.as_ref().map(|mission| format!(" mission {}", mission.tail())).unwrap_or_default();
     let blind_note = if session.can_see_state { "" } else { " (can't see this session's state)" };
     let detail = session.detail.as_ref().map(|detail| format!(": {detail}")).unwrap_or_default();
     format!("{} {} {}{mission}{blind_note}{detail}", session.deployment, session.position, session.activity.label())
@@ -77,10 +77,10 @@ pub fn reply_text(reply: &Reply) -> String {
         }),
         Reply::Mission { mission, body, parts } => {
             let parts_note = if parts.is_empty() { String::new() } else { format!("\n\nparts:\n{}", lines(parts, part_line)) };
-            format!("#{} {:?}{}\n\n{}{parts_note}", mission.number, mission.status, holder_note(mission), body.trim_end())
+            format!("#{} {:?}{}\n\n{}{parts_note}", mission.id.tail(), mission.status, holder_note(mission), body.trim_end())
         }
         Reply::Parts { parts } => lines(parts, part_line),
-        Reply::Missions { missions } => lines(missions, |mission| format!("#{} {:?}{}  {}", mission.number, mission.status, holder_note(mission), mission.title)),
+        Reply::Missions { missions } => lines(missions, |mission| format!("#{} {:?}{}  {}", mission.id.tail(), mission.status, holder_note(mission), mission.title)),
         Reply::Session { session } => format!("{} {}", session.position, session.activity.label()),
         Reply::Sessions { sessions } => lines(sessions, session_line),
         Reply::Screen { text, .. } => text.clone(),
@@ -130,7 +130,7 @@ fn part_line(part: &Part) -> String {
 
 #[cfg(test)]
 mod tests {
-    use legion_proto::{Activity, EntryKind, MissionStatus};
+    use legion_proto::{Activity, EntryKind, MissionId, MissionStatus};
 
     use super::*;
 
@@ -139,7 +139,7 @@ mod tests {
             id: 9,
             deployment: "r".into(),
             at_ms: 0,
-            mission: Some(2),
+            mission: Some(MissionId::new("01JA2B3C4D5E6F7G8H9JBNCD7Q".into())),
             from: "builder".into(),
             to: Some("commander".into()),
             kind: EntryKind::Handoff,
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn an_entry_reads_who_to_whom_and_what() {
-        assert_eq!(entry_body(&entry()), "builder → commander handoff [m2]: → reviewer: built");
+        assert_eq!(entry_body(&entry()), "builder → commander handoff [mBNCD7Q]: → reviewer: built");
         assert!(entry_line(&entry()).starts_with("#9 "));
         assert!(entry_markdown(&entry()).starts_with("- #9 "));
     }
@@ -163,8 +163,8 @@ mod tests {
 
     #[test]
     fn missions_show_who_holds_them() {
-        let mission = Mission { number: 1, deployment: "r".into(), title: "Do it".into(), file: String::new(), status: MissionStatus::Started, holder: Some("builder".into()) };
-        assert_eq!(reply_text(&Reply::Missions { missions: vec![mission] }), "#1 Started (builder)  Do it");
+        let mission = Mission { id: MissionId::new("01JA2B3C4D5E6F7G8H9JBNCD7Q".into()), deployment: "r".into(), title: "Do it".into(), file: String::new(), status: MissionStatus::Started, holder: Some("builder".into()) };
+        assert_eq!(reply_text(&Reply::Missions { missions: vec![mission] }), "#BNCD7Q Started (builder)  Do it");
     }
 
     #[test]

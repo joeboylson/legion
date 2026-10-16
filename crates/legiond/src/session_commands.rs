@@ -1,11 +1,11 @@
 //! Starting, stopping and looking into sessions.
 
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
-use legion_proto::{role_of_position, Activity, Deployment, Entry, EntryKind, LogFilter, NewEntry, Reply, Role, SessionInfo, COMMANDER, STRATEGIST};
+use legion_proto::{role_of_position, Activity, Deployment, Entry, EntryKind, LogFilter, MissionId, NewEntry, Reply, Role, SessionInfo, COMMANDER, STRATEGIST};
 
 use crate::{
     shared_tools::{shared_tools, shared_tools_folder},
@@ -15,7 +15,7 @@ use crate::{
     daemon::{Daemon, State},
     entry_filter::briefing_history,
     git::{create_worktree, current_branch, is_git_repo},
-    naming::{choose_position, copy_positions, idle_copy_to_free, operator_of_position},
+    naming::{choose_position, copy_positions, idle_copy_to_free, mission_checkout_name, operator_of_position},
     permission_answers::answers_permission_question,
     callouts::{callouts_path, read_callouts},
     harness::read_harness,
@@ -33,7 +33,7 @@ use crate::{
 /// What to start, and on what.
 pub struct StartRequest<'a> {
     pub operator: &'a str,
-    pub mission: Option<u32>,
+    pub mission: Option<&'a MissionId>,
     /// One part of a split mission: the session works in that part's
     /// checkout and is told to do only that part.
     pub part: Option<u32>,
@@ -70,16 +70,16 @@ pub fn busy_session_count<'a>(sessions: impl Iterator<Item = &'a Session>) -> us
     sessions.filter(|session| counts_against_limit(session.activity, session.reports_itself, session.server.is_some())).count()
 }
 
-fn started_text(position: &str, mission: Option<u32>, part: Option<u32>, starter: &str) -> String {
-    match (mission, part) {
-        (Some(number), Some(part)) => format!("{position} started on part {part} of mission {number} (by {starter})"),
-        (Some(number), None) => format!("{position} started on mission {number} (by {starter})"),
+fn started_text(position: &str, mission: Option<&MissionId>, part: Option<u32>, starter: &str) -> String {
+    match (mission.map(MissionId::tail), part) {
+        (Some(mission), Some(part)) => format!("{position} started on part {part} of mission {mission} (by {starter})"),
+        (Some(mission), None) => format!("{position} started on mission {mission} (by {starter})"),
         (None, _) => format!("{position} started (by {starter})"),
     }
 }
 
 /// The checkout of the part a session starts on, if it starts on one.
-fn part_checkout_for(state: &State, folder_index: usize, mission: Option<u32>, part: Option<u32>) -> Result<Option<PartCheckout>, String> {
+fn part_checkout_for(state: &State, folder_index: usize, mission: Option<&MissionId>, part: Option<u32>) -> Result<Option<PartCheckout>, String> {
     let Some(number) = part else { return Ok(None) };
     let mission = mission.ok_or("a part needs its mission too")?;
     let checkout = state.folders[folder_index]
@@ -87,9 +87,9 @@ fn part_checkout_for(state: &State, folder_index: usize, mission: Option<u32>, p
         .parts(mission)?
         .into_iter()
         .find(|checkout| checkout.part.number == number)
-        .ok_or_else(|| format!("mission {mission} has no part {number}"))?;
+        .ok_or_else(|| format!("mission {} has no part {number}", mission.tail()))?;
     if checkout.part.is_merged {
-        return Err(format!("part {number} of mission {mission} is already merged"));
+        return Err(format!("part {number} of mission {} is already merged", mission.tail()));
     }
     Ok(Some(checkout))
 }
@@ -109,10 +109,10 @@ fn handoff_note_for<'a>(operator: &str, history: &'a [Entry]) -> Option<&'a str>
         .map(|(_, note)| note)
 }
 
-fn operator_first_prompt(mission: Option<u32>, handoff_note: Option<&str>) -> String {
-    match (mission, handoff_note) {
-        (Some(number), Some(note)) => format!("Start on mission {number}. Your step, as it was handed to you:\n\n{note}"),
-        (Some(number), None) => format!("Start on mission {number}."),
+fn operator_first_prompt(mission: Option<&MissionId>, handoff_note: Option<&str>) -> String {
+    match (mission.map(MissionId::tail), handoff_note) {
+        (Some(mission), Some(note)) => format!("Start on mission {mission}. Your step, as it was handed to you:\n\n{note}"),
+        (Some(mission), None) => format!("Start on mission {mission}."),
         (None, _) => "Wait for the commander to send you a mission.".into(),
     }
 }
@@ -201,13 +201,13 @@ fn operator_launch(
     let position = choose_position(&copy_positions(operator_name, copy_limit), &state.running_positions(&deployment.id), request.position)
         .ok_or_else(|| format!("{operator_name} is at its limit of {copy_limit} running at once"))?;
     let mission_with_history = mission
-        .map(|number| {
-            let (_, body) = state.mission_with_body(folder_index, &deployment.id, number)?;
-            let history = briefing_history(folder.store.entries(&deployment.id, &LogFilter { mission: Some(number), ..Default::default() })?);
-            Ok::<_, String>((number, body, history))
+        .map(|mission_id| {
+            let (_, body) = state.mission_with_body(folder_index, &deployment.id, mission_id)?;
+            let history = briefing_history(folder.store.entries(&deployment.id, &LogFilter { mission: Some(mission_id.as_str().into()), ..Default::default() })?);
+            Ok::<_, String>((mission_id, body, history))
         })
         .transpose()?;
-    let briefing = mission_with_history.as_ref().map(|(number, body, history)| MissionBriefing { number: *number, body, history });
+    let briefing = mission_with_history.as_ref().map(|(mission_id, body, history)| MissionBriefing { mission: mission_id, body, history });
     let tools = shared_tools(&folder.path);
     let tools_folder = shared_tools_folder(&folder.path);
     let base_branch = current_branch(&folder.path);
@@ -245,20 +245,20 @@ fn operator_launch(
 
 /// A mission works in its own worktree, made the first time anyone starts
 /// on it. Without git, or once it's finished, sessions work in the folder.
-fn mission_working_folder(state: &State, folder_index: usize, deployment_id: &str, mission: Option<u32>) -> Result<PathBuf, String> {
+fn mission_working_folder(state: &State, folder_index: usize, deployment_id: &str, mission: Option<&MissionId>) -> Result<PathBuf, String> {
     let folder = &state.folders[folder_index];
-    let Some(number) = mission else { return Ok(folder.path.clone()) };
+    let Some(mission_id) = mission else { return Ok(folder.path.clone()) };
     if !is_git_repo(&folder.path) {
         return Ok(folder.path.clone());
     }
-    let worktree = match folder.store.worktree(number)? {
+    let worktree = match folder.store.worktree(mission_id)? {
         Some(existing) => existing,
         None => {
-            let mission_file = folder.store.mission(deployment_id, number)?.file;
-            let worktree_name = Path::new(&mission_file).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+            let title = folder.store.mission(deployment_id, mission_id)?.title;
+            let worktree_name = mission_checkout_name(mission_id, &title);
             let worktree_path = folder.outside_folder.join(WORKTREES_FOLDER_NAME).join(&worktree_name);
             let created = create_worktree(&folder.path, &worktree_path, &format!("{MISSION_BRANCH_PREFIX}{worktree_name}"))?;
-            folder.store.add_worktree(number, &created)?;
+            folder.store.add_worktree(mission_id, &created)?;
             created
         }
     };
@@ -269,7 +269,7 @@ impl Daemon {
     /// `first_prompt` replaces the usual one, as when Legion restarts a session.
     /// When every copy of an operator is taken and one is idle, ends that one
     /// so the new work can start. Its handoff note is in the log.
-    fn free_idle_copy(&self, deployment_key: &str, operator: &str, mission: Option<u32>, part: Option<u32>) -> Result<(), String> {
+    fn free_idle_copy(&self, deployment_key: &str, operator: &str, mission: Option<&MissionId>, part: Option<u32>) -> Result<(), String> {
         let freed = {
             let mut state = self.state.lock().unwrap();
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
@@ -279,14 +279,14 @@ impl Daemon {
                 session.deployment == deployment.id
                     && operator_of_position(&session.position) == operator
                     && mission.is_some()
-                    && session.mission == mission
+                    && session.mission.as_ref() == mission
                     && session.part == part
             });
             if let Some(session) = already_on_it {
                 return Err(format!(
                     "{} is already on mission {} ({}): send it the work with the send tool instead of starting it",
                     session.position,
-                    session.mission.unwrap_or_default(),
+                    session.mission.as_ref().map(MissionId::tail).unwrap_or_default(),
                     session.activity.label()
                 ));
             }
@@ -305,10 +305,10 @@ impl Daemon {
         };
         let (deployment_id, info) = freed;
         self.announce_session(&SessionInfo { activity: Activity::Ended, ..info.clone() });
-        let held = info.mission.map(|number| format!(" on mission {number}")).unwrap_or_default();
-        let wanted = mission.map(|number| format!(" on mission {number}")).unwrap_or_default();
+        let held = info.mission.as_ref().map(|held_mission| format!(" on mission {}", held_mission.tail())).unwrap_or_default();
+        let wanted = mission.map(|wanted_mission| format!(" on mission {}", wanted_mission.tail())).unwrap_or_default();
         let text = format!("{} was idle{held}, so Legion ended it to start {operator}{wanted}", info.position);
-        self.post_entry(&deployment_id, legion_proto::LEGION, NewEntry { kind: EntryKind::SessionEnded, mission: info.mission, to: Some(info.position.clone()), text, answers: None })?;
+        self.post_entry(&deployment_id, legion_proto::LEGION, NewEntry { kind: EntryKind::SessionEnded, mission: info.mission.map(String::from), to: Some(info.position.clone()), text, answers: None })?;
         Ok(())
     }
 
@@ -317,7 +317,7 @@ impl Daemon {
         self: &Arc<Self>,
         deployment_key: &str,
         operator: &str,
-        mission: Option<u32>,
+        mission: Option<&MissionId>,
         starter: &str,
         first_prompt: Option<String>,
     ) -> Result<Reply, String> {
@@ -336,7 +336,7 @@ impl Daemon {
             let (folder_index, deployment) = state.find_open_deployment(deployment_key)?;
             let part_checkout = part_checkout_for(&state, folder_index, mission, part)?;
             let first_prompt = match (&part_checkout, mission) {
-                (Some(checkout), Some(number)) => Some(request.first_prompt.clone().unwrap_or_else(|| part_first_prompt(number, checkout.part.number))),
+                (Some(checkout), Some(mission_id)) => Some(request.first_prompt.clone().unwrap_or_else(|| part_first_prompt(mission_id, checkout.part.number))),
                 _ => request.first_prompt.clone(),
             };
             let (mut launch, commanders_team) = match role {
@@ -347,8 +347,8 @@ impl Daemon {
                 Role::Strategist => (strategist_launch(&state, folder_index, &deployment)?, None),
                 Role::Operator => (operator_launch(&state, folder_index, &deployment, &request, first_prompt, max_busy_sessions)?, None),
             };
-            if let (Some(checkout), Some(number)) = (&part_checkout, mission) {
-                launch.system_prompt = format!("{}\n\n{}", launch.system_prompt, part_instructions(number, &checkout.part));
+            if let Some(checkout) = &part_checkout {
+                launch.system_prompt = format!("{}\n\n{}", launch.system_prompt, part_instructions(&checkout.part));
             }
             let tools_config = legion_tools_config(&self.config.binary_folder, &self.config.socket_path, &deployment.id, &launch.position);
             let prompt_file = self.config.data_folder.join(PROMPTS_FOLDER_NAME).join(format!("{}-{}.{PROMPT_FILE_EXTENSION}", deployment.id, launch.position));
@@ -375,7 +375,7 @@ impl Daemon {
             let spawn_request = SpawnRequest {
                 deployment: deployment.id,
                 position: launch.position,
-                mission,
+                mission: mission.cloned(),
                 part,
                 working_folder,
                 program,
@@ -391,7 +391,7 @@ impl Daemon {
         if let Some(fingerprint) = commanders_team {
             self.record_team_told_to_commander(&deployment_id, fingerprint);
         }
-        let started = NewEntry { kind: EntryKind::SessionStarted, mission, to: None, text: started_text(&position, mission, part, starter), answers: None };
+        let started = NewEntry { kind: EntryKind::SessionStarted, mission: mission.map(|started_on| started_on.as_str().into()), to: None, text: started_text(&position, mission, part, starter), answers: None };
         self.post_entry(&deployment_id, &position, started)?;
         Ok(Reply::Session { session: info })
     }
@@ -459,6 +459,7 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
 
     #[test]
     fn only_working_sessions_are_busy() {
@@ -483,19 +484,20 @@ mod tests {
 
     #[test]
     fn the_start_entry_names_the_mission_and_starter() {
-        assert_eq!(started_text("builder", Some(3), None, "commander"), "builder started on mission 3 (by commander)");
-        assert_eq!(started_text("builder-2", Some(3), Some(2), "commander"), "builder-2 started on part 2 of mission 3 (by commander)");
+        let mission = test_mission_id(3);
+        assert_eq!(started_text("builder", Some(&mission), None, "commander"), "builder started on mission 000003 (by commander)");
+        assert_eq!(started_text("builder-2", Some(&mission), Some(2), "commander"), "builder-2 started on part 2 of mission 000003 (by commander)");
         assert_eq!(started_text("commander", None, None, "human"), "commander started (by human)");
     }
 
     #[test]
     fn an_operator_without_a_mission_waits() {
-        assert_eq!(operator_first_prompt(Some(2), None), "Start on mission 2.");
+        assert_eq!(operator_first_prompt(Some(&test_mission_id(2)), None), "Start on mission 000002.");
         assert!(operator_first_prompt(None, None).starts_with("Wait"));
     }
 
     fn handoff(id: i64, text: &str) -> Entry {
-        Entry { id, deployment: "d".into(), at_ms: id, mission: Some(2), from: "manager".into(), to: Some(COMMANDER.into()), kind: EntryKind::Handoff, text: text.into(), answers: None }
+        Entry { id, deployment: "d".into(), at_ms: id, mission: Some(test_mission_id(2)), from: "manager".into(), to: Some(COMMANDER.into()), kind: EntryKind::Handoff, text: text.into(), answers: None }
     }
 
     #[test]
@@ -503,7 +505,7 @@ mod tests {
         let history = [handoff(1, "→ builder: old task"), handoff(2, "→ builder: TASK 3: edit a.rb")];
         let note = handoff_note_for("builder", &history);
         assert_eq!(note, Some("TASK 3: edit a.rb"));
-        assert_eq!(operator_first_prompt(Some(2), note), "Start on mission 2. Your step, as it was handed to you:\n\nTASK 3: edit a.rb");
+        assert_eq!(operator_first_prompt(Some(&test_mission_id(2)), note), "Start on mission 000002. Your step, as it was handed to you:\n\nTASK 3: edit a.rb");
     }
 
     #[test]

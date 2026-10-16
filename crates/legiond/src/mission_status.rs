@@ -30,9 +30,10 @@ pub fn mission_standing(entries: &[Entry]) -> Standing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::test_mission_id;
 
     fn entry(kind: EntryKind, from: &str) -> Entry {
-        Entry { id: 0, deployment: "r".into(), at_ms: 0, mission: Some(1), from: from.into(), to: None, kind, text: String::new(), answers: None }
+        Entry { id: 0, deployment: "r".into(), at_ms: 0, mission: Some(test_mission_id(1)), from: from.into(), to: None, kind, text: String::new(), answers: None }
     }
 
     #[test]

@@ -7,7 +7,7 @@ Build it.
 The pipeline table:
 operators: [builder]
 
-Your mission is #3:
+Your mission is #000003:
 Make it work
 
 What's happened on it so far:

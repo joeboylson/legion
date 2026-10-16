@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn the_strategist_never_commands() {
         let stop = Command::SessionStop { deployment: "r".into(), position: "builder".into() };
-        let finish = Command::MissionFinish { deployment: "r".into(), mission: 1 };
+        let finish = Command::MissionFinish { deployment: "r".into(), mission: "BNCD7Q".into() };
         for command in [start(), stop, finish, post(EntryKind::Note), post(EntryKind::Handoff)] {
             assert!(run_a_session_command_targets(Role::Strategist, &command).unwrap_err().contains("only suggests"));
         }
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn only_the_commander_marks_a_mission_done() {
-        let mark_done = Command::MissionMarkDone { deployment: "r".into(), mission: 1, why: "w".into() };
+        let mark_done = Command::MissionMarkDone { deployment: "r".into(), mission: "BNCD7Q".into(), why: "w".into() };
         assert_eq!(run_a_session_command_targets(Role::Commander, &mark_done), Ok(Some("r")));
         assert!(run_a_session_command_targets(Role::Operator, &mark_done).is_err());
         assert!(run_a_session_command_targets(Role::Strategist, &mark_done).unwrap_err().contains("only suggests"));

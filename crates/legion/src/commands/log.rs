@@ -1,6 +1,6 @@
 //! `log`: the deployment log, filtered, followed live, or written to a file.
 
-use legion_proto::{Command, Entry, EntryKind, Event, LogFilter, Reply, ServerMessage};
+use legion_proto::{Command, Entry, EntryKind, Event, LogFilter, MissionId, Reply, ServerMessage};
 
 use crate::{
     commands::show,
@@ -13,7 +13,7 @@ use crate::{
 
 pub struct LogInputs {
     pub watch: bool,
-    pub mission: Option<u32>,
+    pub mission: Option<String>,
     pub position: Option<String>,
     pub kinds: Vec<String>,
     pub since: Option<String>,
@@ -23,13 +23,13 @@ pub struct LogInputs {
 pub fn log_filter(inputs: &LogInputs, now_ms: i64) -> Result<LogFilter, String> {
     let kinds = inputs.kinds.iter().map(|kind| EntryKind::parse(kind).ok_or_else(|| format!("no entry kind {kind:?}"))).collect::<Result<Vec<_>, _>>()?;
     let since_ms = inputs.since.as_deref().map(parse_time_span_ms).transpose()?.map(|span| now_ms - span);
-    Ok(LogFilter { mission: inputs.mission, position: inputs.position.clone(), kinds: if kinds.is_empty() { None } else { Some(kinds) }, since_ms, open_questions: false })
+    Ok(LogFilter { mission: inputs.mission.clone(), position: inputs.position.clone(), kinds: if kinds.is_empty() { None } else { Some(kinds) }, since_ms, open_questions: false })
 }
 
 /// Whether a new entry belongs in a followed log.
 pub fn passes_filter(entry: &Entry, deployment_id: &str, filter: &LogFilter) -> bool {
     let is_same_deployment = entry.deployment == deployment_id;
-    let is_on_mission = filter.mission.is_none_or(|mission| entry.mission == Some(mission));
+    let is_on_mission = filter.mission.as_deref().is_none_or(|mission| entry.mission.as_ref().map(MissionId::as_str) == Some(mission));
     let involves_position = filter.position.as_ref().is_none_or(|position| &entry.from == position || entry.to.as_ref() == Some(position));
     let is_wanted_kind = filter.kinds.as_ref().is_none_or(|kinds| kinds.contains(&entry.kind));
     is_same_deployment && is_on_mission && involves_position && is_wanted_kind
@@ -45,6 +45,15 @@ fn export_text(entries: &[Entry], path: &str) -> Result<String, String> {
 pub async fn run(ctx: &mut Context, inputs: LogInputs) -> Result<(), String> {
     let deployment = ctx.deployment().await?;
     let filter = log_filter(&inputs, jiff::Timestamp::now().as_millisecond())?;
+    // A followed log matches new entries here, by the whole ID, so legiond
+    // works out which mission the given end names first.
+    let filter = match filter.mission.clone() {
+        Some(mission_key) => {
+            let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: mission_key }).await? else { return Err("unexpected reply".into()) };
+            LogFilter { mission: Some(mission.id.into()), ..filter }
+        }
+        None => filter,
+    };
     let reply = ctx.send(Command::Log { deployment: deployment.id.clone(), filter: filter.clone() }).await?;
     if let Some(path) = &inputs.export {
         let Reply::Entries { entries } = reply else { return Err("unexpected reply".into()) };
@@ -81,17 +90,18 @@ pub async fn run(ctx: &mut Context, inputs: LogInputs) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn entry(deployment: &str, kind: EntryKind, mission: Option<u32>) -> Entry {
-        Entry { id: 1, deployment: deployment.into(), at_ms: 0, mission, from: "builder".into(), to: None, kind, text: String::new(), answers: None }
+    fn entry(deployment: &str, kind: EntryKind, mission: Option<&str>) -> Entry {
+        Entry { id: 1, deployment: deployment.into(), at_ms: 0, mission: mission.map(|id| MissionId::new(id.into())), from: "builder".into(), to: None, kind, text: String::new(), answers: None }
     }
 
     #[test]
     fn following_keeps_to_the_deployment_and_filter() {
-        let filter = LogFilter { mission: Some(2), kinds: Some(vec![EntryKind::Note]), ..Default::default() };
-        assert!(passes_filter(&entry("r", EntryKind::Note, Some(2)), "r", &filter));
-        assert!(!passes_filter(&entry("other", EntryKind::Note, Some(2)), "r", &filter));
-        assert!(!passes_filter(&entry("r", EntryKind::Note, Some(3)), "r", &filter));
-        assert!(!passes_filter(&entry("r", EntryKind::Done, Some(2)), "r", &filter));
+        let (second, third) = (Some("01JA2B3C4D5E6F7G8H9J000002"), Some("01JA2B3C4D5E6F7G8H9J000003"));
+        let filter = LogFilter { mission: second.map(String::from), kinds: Some(vec![EntryKind::Note]), ..Default::default() };
+        assert!(passes_filter(&entry("r", EntryKind::Note, second), "r", &filter));
+        assert!(!passes_filter(&entry("other", EntryKind::Note, second), "r", &filter));
+        assert!(!passes_filter(&entry("r", EntryKind::Note, third), "r", &filter));
+        assert!(!passes_filter(&entry("r", EntryKind::Done, second), "r", &filter));
     }
 
     #[test]

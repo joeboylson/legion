@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { Mission } from '@/generated/Mission'
 import type { Part } from '@/generated/Part'
-import { clockTime, MISSION_STATUS_LABELS } from '@/lib/format'
+import { clockTime, MISSION_STATUS_LABELS, missionTail } from '@/lib/format'
 import { askFor } from '@/lib/legion'
 import { missionPath, type PathStep } from '@/lib/mission-path'
 
@@ -17,7 +17,7 @@ type MissionDialogProps = { mission?: Mission; changeCount: number; onClose: () 
 export function MissionDialog({ mission, changeCount, onClose }: MissionDialogProps) {
   return (
     <Dialog open={mission !== undefined} onOpenChange={isOpen => !isOpen && onClose()}>
-      {mission !== undefined && <MissionContent key={`${mission.deployment}:${mission.number}`} mission={mission} changeCount={changeCount} />}
+      {mission !== undefined && <MissionContent key={`${mission.deployment}:${mission.id}`} mission={mission} changeCount={changeCount} />}
     </Dialog>
   )
 }
@@ -29,28 +29,28 @@ function MissionContent({ mission, changeCount }: { mission: Mission; changeCoun
 
   // Read again on every change, so its way grows as it moves.
   useEffect(() => {
-    const filter = { mission: mission.number, position: null, kinds: null, since_ms: null, open_questions: false }
+    const filter = { mission: mission.id, position: null, kinds: null, since_ms: null, open_questions: false }
     askFor('entries', { type: 'log', deployment: mission.deployment, filter })
       .then(reply => setPath(missionPath(reply.entries)))
       .catch(() => setPath([]))
-  }, [mission.deployment, mission.number, changeCount])
+  }, [mission.deployment, mission.id, changeCount])
 
   // Read each time it opens: its parts merge as the work goes on.
   useEffect(() => {
-    askFor('mission', { type: 'mission_read', deployment: mission.deployment, mission: mission.number })
+    askFor('mission', { type: 'mission_read', deployment: mission.deployment, mission: mission.id })
       .then(reply => {
         setBody(reply.body)
         // A legiond older than parts sends none.
         setParts(reply.parts ?? [])
       })
       .catch((error: unknown) => setBody(`Couldn't read the mission: ${String(error)}`))
-  }, [mission.deployment, mission.number])
+  }, [mission.deployment, mission.id])
 
   return (
     <DialogContent className="max-h-[calc(100vh-var(--space-8))] overflow-auto sm:max-w-[var(--measure)]">
       <DialogHeader>
         <DialogTitle>
-          <span className="font-mono text-muted-foreground">#{mission.number}</span> {mission.title}
+          <span className="font-mono text-muted-foreground">#{missionTail(mission.id)}</span> {mission.title}
         </DialogTitle>
       </DialogHeader>
       <SettingsList>
