@@ -3,8 +3,8 @@
 use std::{sync::Mutex, time::Duration};
 
 use legion_proto::LEGION;
-use postgres_native_tls::MakeTlsConnector;
 use tokio_postgres::{config::SslMode, types::ToSql, Client, Config, Row};
+use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::{
     connection_runtime::{wait_for, ConnectionRuntime},
@@ -19,7 +19,7 @@ pub(crate) type QueryParameters<'a> = [&'a (dyn ToSql + Sync)];
 
 pub struct PostgresDatabase {
     config: Config,
-    tls: MakeTlsConnector,
+    tls: MakeRustlsConnect,
     schema: String,
     client: Mutex<Client>,
     runtime: ConnectionRuntime,
@@ -31,7 +31,7 @@ pub(crate) fn database_error(error: tokio_postgres::Error) -> String {
 }
 
 /// A session with its search path on the schema, so queries name tables plainly.
-fn open_session(runtime: &ConnectionRuntime, config: &Config, tls: &MakeTlsConnector, schema: &str) -> Result<Client, String> {
+fn open_session(runtime: &ConnectionRuntime, config: &Config, tls: &MakeRustlsConnect, schema: &str) -> Result<Client, String> {
     let (config, tls) = (config.clone(), tls.clone());
     let client = runtime
         .run(async move {

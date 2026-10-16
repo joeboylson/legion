@@ -8,10 +8,10 @@ description = "Legion's Postgres store adapter: every deployment's missions and 
 futures-executor = "=0.3.31"
 legion-proto = { path = "../../../crates/legion-proto" }
 legion-store = { path = "../../../crates/legion-store" }
-native-tls = "=0.2.14"
-postgres-native-tls = "=0.5.1"
+rustls = { version = "=0.23.35", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tokio-postgres = "=0.7.15"
+tokio-postgres-rustls = "=0.13.0"
 
 [dev-dependencies]
 # Its own throwaway schemas, for the tests under tests/.
