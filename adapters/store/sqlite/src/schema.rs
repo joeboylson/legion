@@ -1,7 +1,7 @@
 //! The tables a SQLite store keeps, and which version of them it's on.
 
 /// Kept in the database's `user_version`. 1: missions are named by ULID, not
-/// number. Tables added since (the action record) need no conversion, so
+/// number. Tables added since (the action record, decisions) need no conversion, so
 /// they don't move it.
 pub const SCHEMA_VERSION: i64 = 1;
 
@@ -98,6 +98,30 @@ CREATE TABLE IF NOT EXISTS envelopes (
 CREATE INDEX IF NOT EXISTS envelopes_by_deployment ON envelopes(deployment, sequence);
 CREATE INDEX IF NOT EXISTS envelopes_by_cause ON envelopes(cause);
 CREATE INDEX IF NOT EXISTS envelopes_by_name ON envelopes(name, sequence);
+-- Each decision made while running a mission, and how it turned out once
+-- judged: the decision's fields for querying and export, beside it whole.
+CREATE TABLE IF NOT EXISTS decisions (
+    id TEXT PRIMARY KEY,
+    at_ms INTEGER NOT NULL,
+    deployment TEXT NOT NULL,
+    mission TEXT,
+    kind TEXT NOT NULL,
+    decided_by_position TEXT NOT NULL,
+    decided_by_operator TEXT NOT NULL,
+    decided_by_harness TEXT,
+    decided_by_model TEXT,
+    options TEXT NOT NULL,
+    choice TEXT NOT NULL,
+    situation TEXT NOT NULL,
+    text TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    outcome TEXT,
+    reason TEXT,
+    evidence TEXT,
+    judged_at_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS decisions_by_mission ON decisions(deployment, mission, at_ms);
+CREATE INDEX IF NOT EXISTS decisions_by_kind ON decisions(kind, at_ms);
 -- How far each reader of the record (a hook or an adapter) has handled it.
 CREATE TABLE IF NOT EXISTS reader_places (
     reader TEXT PRIMARY KEY,

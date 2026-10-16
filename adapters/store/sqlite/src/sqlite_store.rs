@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use legion_proto::{Deployment, Entry, EntryKind, Envelope, MissionId, NewEntry, Part};
+use legion_proto::{Deployment, Entry, EntryKind, Envelope, Judgment, MissionId, NewEntry, Part};
 use legion_store::{
-    envelope_columns, now_ms, recorded_envelope, EnvelopeColumns, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Store, Worktree,
+    decision_columns, decision_record, envelope_columns, now_ms, DecisionColumns, DecisionRecord, StoredDecision, recorded_envelope, EnvelopeColumns, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Store, Worktree,
     LEGIOND_STOPPED_REASON, MILLISECONDS_PER_DAY, RESTARTED_FRESH_REASON,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -59,6 +59,25 @@ fn recorded_envelope_from_row(row: &Row) -> rusqlite::Result<RecordedEnvelope> {
     let unreadable = |problem: String| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, problem.into());
     let json = serde_json::from_str(&json_text).map_err(|error| unreadable(error.to_string()))?;
     recorded_envelope(row.get(0)?, json).map_err(unreadable)
+}
+
+const DECISION_COLUMNS: &str = "id, at_ms, deployment, mission, decision, reason, evidence, judged_at_ms";
+
+fn decision_from_row(row: &Row) -> rusqlite::Result<DecisionRecord> {
+    let unreadable = |problem: String| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, problem.into());
+    let decision_text: String = row.get(4)?;
+    let decision = serde_json::from_str(&decision_text).map_err(|error| unreadable(error.to_string()))?;
+    let stored = StoredDecision {
+        id: row.get(0)?,
+        at_ms: row.get(1)?,
+        deployment: row.get(2)?,
+        mission: row.get(3)?,
+        decision,
+        reason: row.get(5)?,
+        evidence: row.get(6)?,
+        judged_at_ms: row.get(7)?,
+    };
+    decision_record(stored).map_err(unreadable)
 }
 
 fn record_day_from_row(row: &Row) -> rusqlite::Result<RecordDay> {
@@ -232,6 +251,7 @@ impl Store for SqliteStore {
             "DELETE FROM missions WHERE deployment = ?1",
             "DELETE FROM running_sessions WHERE deployment = ?1",
             "DELETE FROM envelopes WHERE deployment = ?1",
+            "DELETE FROM decisions WHERE deployment = ?1",
             "DELETE FROM deployments WHERE id = ?1",
         ]
         .iter()
@@ -411,6 +431,45 @@ impl Store for SqliteStore {
 
     fn forget_envelopes_through(&self, place: i64) -> Result<(), String> {
         self.execute("DELETE FROM envelopes WHERE sequence <= ?1", [place])
+    }
+
+    fn add_decision(&self, record: &DecisionRecord) -> Result<(), String> {
+        let DecisionColumns {
+            id, at_ms, deployment, mission, kind, decided_by_position, decided_by_operator, decided_by_harness, decided_by_model,
+            options, choice, situation, text, decision,
+        } = decision_columns(record)?;
+        self.execute(
+            "INSERT INTO decisions (id, at_ms, deployment, mission, kind, decided_by_position, decided_by_operator, decided_by_harness, decided_by_model,
+                 options, choice, situation, text, decision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT (id) DO NOTHING",
+            params![
+                id, at_ms, deployment, mission, kind, decided_by_position, decided_by_operator, decided_by_harness, decided_by_model,
+                options.to_string(), choice, situation.to_string(), text, decision.to_string()
+            ],
+        )
+    }
+
+    fn judge_decision(&self, decision_id: Ulid, judgment: &Judgment, judged_at_ms: i64) -> Result<(), String> {
+        let changed = self
+            .database
+            .execute(
+                "UPDATE decisions SET outcome = ?2, reason = ?3, evidence = ?4, judged_at_ms = ?5 WHERE id = ?1",
+                params![decision_id.to_string(), judgment.outcome.as_str(), judgment.reason.as_str(), judgment.evidence.to_string(), judged_at_ms],
+            )
+            .map_err(database_error)?;
+        match changed {
+            0 => Err(format!("no decision {decision_id} to judge")),
+            _ => Ok(()),
+        }
+    }
+
+    fn decisions(&self, deployment_id: &str, mission: Option<&MissionId>) -> Result<Vec<DecisionRecord>, String> {
+        self.query_all(
+            &format!("SELECT {DECISION_COLUMNS} FROM decisions WHERE deployment = ?1 AND (?2 IS NULL OR mission = ?2) ORDER BY at_ms, id"),
+            params![deployment_id, mission.map(MissionId::as_str)],
+            decision_from_row,
+        )
     }
 
     fn reader_places(&self) -> Result<Vec<ReaderPlace>, String> {

@@ -1,6 +1,7 @@
 //! What a store keeps besides the wire types in legion-proto.
 
-use legion_proto::{Envelope, MissionId, Part};
+use legion_proto::{Decision, Envelope, Judgment, MissionId, Part};
+use ulid::Ulid;
 
 /// A mission as stored, before its standing is worked out from the log.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,4 +73,17 @@ pub struct ReaderPlace {
     pub sequence: i64,
     /// Envelopes it hadn't read yet were forgotten to keep the record to size.
     pub has_fallen_behind: bool,
+}
+
+/// A decision as a store keeps it: the `decision.made` event's ID and what
+/// it was about, with how it turned out once judged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecisionRecord {
+    pub id: Ulid,
+    pub at_ms: i64,
+    pub deployment: String,
+    pub mission: Option<MissionId>,
+    pub decision: Decision,
+    pub judgment: Option<Judgment>,
+    pub judged_at_ms: Option<i64>,
 }

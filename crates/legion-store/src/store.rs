@@ -3,13 +3,13 @@
 //! an entry's ID counts up within its store. Every adapter must pass the
 //! behavior suite in `testing`.
 
-use legion_proto::{Deployment, Entry, EntryKind, Envelope, LogFilter, Mission, MissionId, NewEntry};
+use legion_proto::{Deployment, Entry, EntryKind, Envelope, Judgment, LogFilter, Mission, MissionId, NewEntry};
 use ulid::Ulid;
 
 use crate::{
     entry_filter::entries_matching,
     mission_standing::mission_standing,
-    records::{MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Worktree},
+    records::{DecisionRecord, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Worktree},
 };
 
 pub trait Store {
@@ -81,6 +81,13 @@ pub trait Store {
     fn reader_places(&self) -> Result<Vec<ReaderPlace>, String>;
     /// Replaces the reader's place, or adds it.
     fn save_reader_place(&self, place: &ReaderPlace) -> Result<(), String>;
+
+    /// Keeps a decision, not yet judged. A repeat of its ID is dropped.
+    fn add_decision(&self, decision: &DecisionRecord) -> Result<(), String>;
+    /// Replaces how a decision turned out. A decision the store doesn't have is an error.
+    fn judge_decision(&self, decision_id: Ulid, judgment: &Judgment, judged_at_ms: i64) -> Result<(), String>;
+    /// A deployment's decisions, oldest first; only those on `mission` when it's named.
+    fn decisions(&self, deployment_id: &str, mission: Option<&MissionId>) -> Result<Vec<DecisionRecord>, String>;
 
     /// A deployment's mission IDs, oldest first, without working out where each stands.
     fn mission_ids(&self, deployment_id: &str) -> Result<Vec<MissionId>, String> {

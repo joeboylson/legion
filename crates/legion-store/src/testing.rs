@@ -3,12 +3,16 @@
 //! `legion_store::store_behavior_tests!(its_fresh_store())` in its tests, so
 //! a new behavior here reaches every adapter at once.
 
-use legion_proto::{Action, Actor, Body, Deployment, Entry, EntryKind, Envelope, LogFilter, MissionId, MissionStatus, NewEntry, Part, Subject, Via};
+use legion_proto::{
+    new_envelope_id, Action, Actor, Body, Decider, Decision, DecisionKind, DecisionOption, DecisionOutcome, Deployment, Entry, EntryKind, Envelope, HandoffSituation, Judgment, JudgmentReason, LogFilter, MissionId,
+    MissionStatus, NewEntry, Part, Subject, Via,
+};
+use ulid::Ulid;
 
 use crate::{
     clock::now_ms,
     record_days::day_of,
-    records::{PartCheckout, ReaderPlace, RecordedEnvelope, RunningSession, Worktree, RECORD_START},
+    records::{DecisionRecord, PartCheckout, ReaderPlace, RecordedEnvelope, RunningSession, Worktree, RECORD_START},
     session_endings::{ended_text, LEGIOND_STOPPED_REASON, RESTARTED_FRESH_REASON},
     store::Store,
 };
@@ -57,6 +61,12 @@ macro_rules! store_behavior_tests {
             deleting_a_deployment_deletes_its_record,
             the_record_is_counted_by_day_and_forgotten_from_its_start,
             a_readers_place_is_kept_and_replaced,
+            a_decision_is_kept_whole_and_open,
+            a_decision_is_judged_and_judged_again,
+            decisions_are_found_by_mission,
+            a_repeated_decision_is_kept_once,
+            judging_an_unknown_decision_fails,
+            deleting_a_deployment_deletes_its_decisions,
         );
     };
     (@each $fresh_store:expr; $($behavior:ident),* $(,)?) => {
@@ -538,4 +548,72 @@ pub fn the_record_is_read_on_after_a_reopen(store: &dyn Store, reopen: impl Fn()
     let saved_place = reopened.reader_places().unwrap();
     assert_eq!(saved_place, [place.clone()]);
     assert_eq!(ids_recorded(&reopened.envelopes_after(place.sequence, RECORD_READ_LIMIT).unwrap()), [second.id.to_string()]);
+}
+
+fn handoff_decision(choice: &str) -> Decision {
+    let decided_by = Decider { position: "builder".into(), operator: "builder".into(), harness: Some("claude".into()), model: Some("opus".into()) };
+    let options = vec![
+        DecisionOption { condition: "the work is committed".into(), next: "reviewer".into() },
+        DecisionOption { condition: "the plan is wrong".into(), next: "planner".into() },
+    ];
+    let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "Add a hello file".into(), round: 1, minutes_on_step: Some(12) };
+    Decision { kind: DecisionKind::Handoff, decided_by, options, choice: choice.into(), situation, text: "built and committed".into() }
+}
+
+fn decision_on(deployment_id: &str, mission: u32, choice: &str) -> DecisionRecord {
+    DecisionRecord { id: new_envelope_id(), at_ms: now_ms(), deployment: deployment_id.into(), mission: Some(test_mission_id(mission)), decision: handoff_decision(choice), judgment: None, judged_at_ms: None }
+}
+
+pub fn a_decision_is_kept_whole_and_open(store: &dyn Store) {
+    let store = with_deployment(store);
+    let made = decision_on(DEPLOYMENT_ID, 1, "reviewer");
+    store.add_decision(&made).unwrap();
+    assert_eq!(store.decisions(DEPLOYMENT_ID, None).unwrap(), [made]);
+}
+
+pub fn a_decision_is_judged_and_judged_again(store: &dyn Store) {
+    let store = with_deployment(store);
+    let made = decision_on(DEPLOYMENT_ID, 1, "reviewer");
+    store.add_decision(&made).unwrap();
+    store.judge_decision(made.id, &Judgment::new(JudgmentReason::PassedOn, Ulid::new()), 10).unwrap();
+    let sent_back = Judgment::new(JudgmentReason::SentBack, Ulid::new());
+    store.judge_decision(made.id, &sent_back, 20).unwrap();
+    let judged = store.decisions(DEPLOYMENT_ID, None).unwrap().remove(0);
+    assert_eq!((judged.judgment, judged.judged_at_ms), (Some(sent_back), Some(20)));
+    assert_eq!(judged.judgment.map(|judgment| judgment.outcome), Some(DecisionOutcome::Overturned));
+}
+
+pub fn decisions_are_found_by_mission(store: &dyn Store) {
+    let store = with_deployment(store);
+    let first = decision_on(DEPLOYMENT_ID, 1, "reviewer");
+    let other = decision_on(DEPLOYMENT_ID, 2, "planner");
+    let second = decision_on(DEPLOYMENT_ID, 1, "planner");
+    [&first, &other, &second].iter().for_each(|made| store.add_decision(made).unwrap());
+    assert_eq!(store.decisions(DEPLOYMENT_ID, Some(&test_mission_id(1))).unwrap(), [first.clone(), second.clone()]);
+    assert_eq!(store.decisions(DEPLOYMENT_ID, None).unwrap(), [first, other, second]);
+}
+
+pub fn a_repeated_decision_is_kept_once(store: &dyn Store) {
+    let store = with_deployment(store);
+    let made = decision_on(DEPLOYMENT_ID, 1, "reviewer");
+    store.add_decision(&made).unwrap();
+    store.add_decision(&made).unwrap();
+    assert_eq!(store.decisions(DEPLOYMENT_ID, None).unwrap().len(), 1);
+}
+
+pub fn judging_an_unknown_decision_fails(store: &dyn Store) {
+    let store = with_deployment(store);
+    assert!(store.judge_decision(Ulid::new(), &Judgment::new(JudgmentReason::PassedOn, Ulid::new()), 1).is_err());
+}
+
+pub fn deleting_a_deployment_deletes_its_decisions(store: &dyn Store) {
+    let store = with_deployment(store);
+    store.add_deployment(&deployment("o", 2)).unwrap();
+    store.add_decision(&decision_on(DEPLOYMENT_ID, 1, "reviewer")).unwrap();
+    let kept = decision_on("o", 1, "reviewer");
+    store.add_decision(&kept).unwrap();
+    store.close_deployment(DEPLOYMENT_ID, 5).unwrap();
+    store.delete_deployment(DEPLOYMENT_ID).unwrap();
+    assert!(store.decisions(DEPLOYMENT_ID, None).unwrap().is_empty());
+    assert_eq!(store.decisions("o", None).unwrap(), [kept]);
 }

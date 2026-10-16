@@ -108,6 +108,11 @@ impl PostgresDatabase {
         self.with_session(|client| wait_for(client.execute(sql, parameters)).map(|_| ()).map_err(database_error))
     }
 
+    /// How many rows the statement changed.
+    pub(crate) fn execute_counting(&self, sql: &str, parameters: &QueryParameters) -> Result<u64, String> {
+        self.with_session(|client| wait_for(client.execute(sql, parameters)).map_err(database_error))
+    }
+
     /// Each statement in turn with the same parameters, all or none.
     pub(crate) fn execute_together(&self, statements: &[&str], parameters: &QueryParameters) -> Result<(), String> {
         self.with_session(|client| {

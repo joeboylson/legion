@@ -3,9 +3,9 @@
 
 use std::sync::{Arc, LazyLock};
 
-use legion_proto::{Deployment, Entry, EntryKind, Envelope, MissionId, NewEntry, Part};
+use legion_proto::{Deployment, Entry, EntryKind, Envelope, Judgment, MissionId, NewEntry, Part};
 use legion_store::{
-    envelope_columns, now_ms, recorded_envelope, EnvelopeColumns, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Store, Worktree,
+    decision_columns, decision_record, envelope_columns, now_ms, recorded_envelope, DecisionColumns, DecisionRecord, EnvelopeColumns, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Store, StoredDecision, Worktree,
     LEGIOND_STOPPED_REASON, MILLISECONDS_PER_DAY, RESTARTED_FRESH_REASON,
 };
 use tokio_postgres::{types::FromSql, Row};
@@ -85,6 +85,21 @@ fn entry_from_row(row: &Row) -> Result<Entry, String> {
 
 fn recorded_envelope_from_row(row: &Row) -> Result<RecordedEnvelope, String> {
     recorded_envelope(column(row, "sequence")?, column(row, "envelope")?)
+}
+
+const DECISION_COLUMNS: &str = "id, at_ms, deployment, mission, decision, reason, evidence, judged_at_ms";
+
+fn decision_from_row(row: &Row) -> Result<DecisionRecord, String> {
+    decision_record(StoredDecision {
+        id: column(row, "id")?,
+        at_ms: column(row, "at_ms")?,
+        deployment: column(row, "deployment")?,
+        mission: column(row, "mission")?,
+        decision: column(row, "decision")?,
+        reason: column(row, "reason")?,
+        evidence: column(row, "evidence")?,
+        judged_at_ms: column(row, "judged_at_ms")?,
+    })
 }
 
 fn record_day_from_row(row: &Row) -> Result<RecordDay, String> {
@@ -195,6 +210,7 @@ impl Store for PostgresStore {
                 "DELETE FROM missions WHERE deployment = $1",
                 "DELETE FROM running_sessions WHERE deployment = $1",
                 "DELETE FROM envelopes WHERE deployment = $1",
+                "DELETE FROM decisions WHERE deployment = $1",
                 "DELETE FROM deployments WHERE id = $1",
             ],
             &[&deployment_id],
@@ -375,6 +391,42 @@ impl Store for PostgresStore {
 
     fn forget_envelopes_through(&self, place: i64) -> Result<(), String> {
         self.database.execute("DELETE FROM envelopes WHERE store = $1 AND sequence <= $2", &[&self.name, &place])
+    }
+
+    fn add_decision(&self, record: &DecisionRecord) -> Result<(), String> {
+        let DecisionColumns {
+            id, at_ms, deployment, mission, kind, decided_by_position, decided_by_operator, decided_by_harness, decided_by_model,
+            options, choice, situation, text, decision,
+        } = decision_columns(record)?;
+        self.database.execute(
+            "INSERT INTO decisions (store, id, at_ms, deployment, mission, kind, decided_by_position, decided_by_operator, decided_by_harness, decided_by_model,
+                 options, choice, situation, text, decision)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+             ON CONFLICT (store, id) DO NOTHING",
+            &[
+                &self.name, &id, &at_ms, &deployment, &mission, &kind, &decided_by_position, &decided_by_operator, &decided_by_harness, &decided_by_model,
+                &options, &choice, &situation, &text, &decision,
+            ],
+        )
+    }
+
+    fn judge_decision(&self, decision_id: Ulid, judgment: &Judgment, judged_at_ms: i64) -> Result<(), String> {
+        let changed = self.database.execute_counting(
+            "UPDATE decisions SET outcome = $3, reason = $4, evidence = $5, judged_at_ms = $6 WHERE store = $1 AND id = $2",
+            &[&self.name, &decision_id.to_string(), &judgment.outcome.as_str(), &judgment.reason.as_str(), &judgment.evidence.to_string(), &judged_at_ms],
+        )?;
+        match changed {
+            0 => Err(format!("no decision {decision_id} to judge")),
+            _ => Ok(()),
+        }
+    }
+
+    fn decisions(&self, deployment_id: &str, mission: Option<&MissionId>) -> Result<Vec<DecisionRecord>, String> {
+        let rows = self.database.query(
+            &format!("SELECT {DECISION_COLUMNS} FROM decisions WHERE store = $1 AND deployment = $2 AND ($3::TEXT IS NULL OR mission = $3) ORDER BY at_ms, id"),
+            &[&self.name, &deployment_id, &mission.map(MissionId::as_str)],
+        )?;
+        Self::read_all(rows, decision_from_row)
     }
 
     fn reader_places(&self) -> Result<Vec<ReaderPlace>, String> {

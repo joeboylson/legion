@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use ulid::{Generator, Ulid};
 
-use crate::{Activity, Caller, ChannelLogEntry, ChannelSwitch, Channels, Entry, EntryKind, LogFilter, Outcome, SessionInfo};
+use crate::{Activity, Caller, ChannelLogEntry, ChannelSwitch, Channels, Decision, Entry, EntryKind, Judgment, LogFilter, Outcome, SessionInfo};
 
 pub const ENVELOPE_VERSION: u32 = 1;
 
@@ -470,6 +470,12 @@ pub enum EventBody {
     /// `subject.folder`'s `.legion/` setup was edited outside Legion.
     #[serde(rename = "setup.changed")]
     SetupChanged {},
+    /// A choice made on `subject.mission`; its `cause` is the action that carried it.
+    #[serde(rename = "decision.made")]
+    DecisionMade { decision: Decision },
+    /// How an earlier decision turned out; its `cause` is that decision's event.
+    #[serde(rename = "decision.judged")]
+    DecisionJudged { judgment: Judgment },
 }
 
 impl EventBody {
@@ -483,6 +489,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::{Decider, DecisionKind, DecisionOption, HandoffSituation, JudgmentReason};
 
     fn round_trip_json(envelope: &Envelope) -> serde_json::Value {
         let text = serde_json::to_string(envelope).unwrap();
@@ -681,6 +688,13 @@ mod tests {
         Entry { id: 1, deployment: "d_4f2".into(), at_ms: 0, mission: None, from: "admin".into(), to: None, kind: EntryKind::Note, text: "n".into(), answers: None }
     }
 
+    fn sample_decision() -> Decision {
+        let decided_by = Decider { position: "builder".into(), operator: "builder".into(), harness: Some("claude".into()), model: None };
+        let options = vec![DecisionOption { condition: "work is committed".into(), next: "reviewer".into() }];
+        let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "Add a hello file".into(), round: 0, minutes_on_step: Some(3) };
+        Decision { kind: DecisionKind::Handoff, decided_by, options, choice: "reviewer".into(), situation, text: "built".into() }
+    }
+
     fn every_event() -> Vec<EventBody> {
         let session = SessionInfo { deployment: "d_4f2".into(), position: "builder".into(), mission: None, activity: Activity::Idle, can_see_state: true, detail: None, is_stuck_starting: false, model: None, context_percent: None, part: None };
         let channel_entry = ChannelLogEntry { id: 1, at_ms: 0, kind: crate::ChannelLogKind::Sent, machine: None, from: None, to: None, text: "t".into() };
@@ -691,6 +705,8 @@ mod tests {
             EventBody::ChannelsChanged { channels: Channels::default() },
             EventBody::ChannelLogged { entry: channel_entry },
             EventBody::SetupChanged {},
+            EventBody::DecisionMade { decision: sample_decision() },
+            EventBody::DecisionJudged { judgment: Judgment::new(JudgmentReason::SentBack, Ulid::nil()) },
         ]
     }
 

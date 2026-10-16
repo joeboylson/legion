@@ -93,6 +93,8 @@ can be sent with the session's own tools.
 | `channels.changed` | `Event::Channels` | | channels |
 | `channel.logged` | `Event::ChannelLogged` | | entry |
 | `setup.changed` | `Event::SetupChanged` | folder | |
+| `decision.made` | new | deployment, mission | decision |
+| `decision.judged` | new | deployment, mission | judgment |
 
 `entry.delivered` is sent when an entry is handed to the session at
 `subject.position`: when its add-on's inbox answers, or when its OpenCode

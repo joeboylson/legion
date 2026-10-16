@@ -130,6 +130,32 @@ CREATE INDEX IF NOT EXISTS envelopes_by_store ON envelopes(store, sequence);
 CREATE INDEX IF NOT EXISTS envelopes_by_deployment ON envelopes(deployment, sequence);
 CREATE INDEX IF NOT EXISTS envelopes_by_cause ON envelopes(cause);
 CREATE INDEX IF NOT EXISTS envelopes_by_name ON envelopes(store, name, sequence);
+-- Each decision made while running a mission, and how it turned out once
+-- judged: the decision's fields for querying and export, beside it whole.
+CREATE TABLE IF NOT EXISTS decisions (
+    store TEXT NOT NULL,
+    id TEXT NOT NULL,
+    at_ms BIGINT NOT NULL,
+    deployment TEXT NOT NULL,
+    mission TEXT,
+    kind TEXT NOT NULL,
+    decided_by_position TEXT NOT NULL,
+    decided_by_operator TEXT NOT NULL,
+    decided_by_harness TEXT,
+    decided_by_model TEXT,
+    options JSONB NOT NULL,
+    choice TEXT NOT NULL,
+    situation JSONB NOT NULL,
+    text TEXT NOT NULL,
+    decision JSONB NOT NULL,
+    outcome TEXT,
+    reason TEXT,
+    evidence TEXT,
+    judged_at_ms BIGINT,
+    PRIMARY KEY (store, id)
+);
+CREATE INDEX IF NOT EXISTS decisions_by_mission ON decisions(deployment, mission, at_ms);
+CREATE INDEX IF NOT EXISTS decisions_by_kind ON decisions(kind, at_ms);
 -- How far each reader of a store's record (a hook or an adapter) has handled it.
 CREATE TABLE IF NOT EXISTS reader_places (
     store TEXT NOT NULL,
