@@ -4,7 +4,9 @@
 /// Legion's tables live here, apart from `public` and the host's own schemas.
 pub const LEGION_SCHEMA: &str = "legion";
 
-/// Kept in `schema_version`. 1: the first.
+/// Kept in `schema_version`. 1: the first. Tables added since (the action
+/// record) need no conversion, so they don't move it: a legiond from before
+/// them still opens the schema.
 pub const SCHEMA_VERSION: i32 = 1;
 
 /// Postgres's limit on a name.
@@ -94,6 +96,47 @@ CREATE TABLE IF NOT EXISTS running_sessions (
     part BIGINT,
     session_id TEXT NOT NULL,
     PRIMARY KEY (deployment, position)
+);
+-- The action record: every envelope each store keeps, in the order it was
+-- written. One identity numbers every store's: a place only has to count up
+-- within a store, and is never used again. `deployment` is the deployment
+-- whose record it is; the rest are the envelope's own fields, for querying,
+-- beside the whole envelope.
+CREATE TABLE IF NOT EXISTS envelopes (
+    sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    store TEXT NOT NULL,
+    id TEXT NOT NULL,
+    recorded_at_ms BIGINT NOT NULL,
+    at_ms BIGINT NOT NULL,
+    type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    actor_machine TEXT,
+    actor_deployment TEXT,
+    actor_position TEXT,
+    actor_via TEXT,
+    deployment TEXT,
+    subject_folder TEXT,
+    subject_deployment TEXT,
+    subject_mission TEXT,
+    subject_part BIGINT,
+    subject_position TEXT,
+    cause TEXT,
+    reply_to TEXT,
+    envelope JSONB NOT NULL,
+    UNIQUE (store, id)
+);
+CREATE INDEX IF NOT EXISTS envelopes_by_store ON envelopes(store, sequence);
+CREATE INDEX IF NOT EXISTS envelopes_by_deployment ON envelopes(deployment, sequence);
+CREATE INDEX IF NOT EXISTS envelopes_by_cause ON envelopes(cause);
+CREATE INDEX IF NOT EXISTS envelopes_by_name ON envelopes(store, name, sequence);
+-- How far each reader of a store's record (a hook or an adapter) has handled it.
+CREATE TABLE IF NOT EXISTS reader_places (
+    store TEXT NOT NULL,
+    reader TEXT COLLATE "C" NOT NULL,
+    sequence BIGINT NOT NULL,
+    has_fallen_behind BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (store, reader)
 );
 "#;
 

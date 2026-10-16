@@ -3,10 +3,12 @@
 //! `legion_store::store_behavior_tests!(its_fresh_store())` in its tests, so
 //! a new behavior here reaches every adapter at once.
 
-use legion_proto::{Deployment, Entry, EntryKind, LogFilter, MissionId, MissionStatus, NewEntry, Part};
+use legion_proto::{Action, Actor, Body, Deployment, Entry, EntryKind, Envelope, LogFilter, MissionId, MissionStatus, NewEntry, Part, Subject, Via};
 
 use crate::{
-    records::{PartCheckout, RunningSession, Worktree},
+    clock::now_ms,
+    record_days::day_of,
+    records::{PartCheckout, ReaderPlace, RecordedEnvelope, RunningSession, Worktree, RECORD_START},
     session_endings::{ended_text, LEGIOND_STOPPED_REASON, RESTARTED_FRESH_REASON},
     store::Store,
 };
@@ -48,6 +50,13 @@ macro_rules! store_behavior_tests {
             a_running_session_is_kept_until_it_ends,
             a_new_session_in_a_position_replaces_the_old_one,
             recent_entries_of_a_kind_come_from_every_deployment,
+            the_record_comes_back_in_the_order_it_was_written,
+            the_record_is_read_on_from_a_place,
+            a_recorded_envelope_is_found_whole_by_its_id,
+            a_repeated_envelope_is_recorded_once,
+            deleting_a_deployment_deletes_its_record,
+            the_record_is_counted_by_day_and_forgotten_from_its_start,
+            a_readers_place_is_kept_and_replaced,
         );
     };
     (@each $fresh_store:expr; $($behavior:ident),* $(,)?) => {
@@ -60,6 +69,9 @@ macro_rules! store_behavior_tests {
         )*
     };
 }
+
+/// How many envelopes a behavior reads at most at once: more than it writes.
+const RECORD_READ_LIMIT: usize = 100;
 
 /// A made-up mission ID, the same each time for the same number.
 pub fn test_mission_id(number: u32) -> MissionId {
@@ -401,4 +413,129 @@ pub fn recent_entries_of_a_kind_come_from_every_deployment(store: &dyn Store) {
     store.add_entry("s", "builder", &note("not a postmortem")).unwrap();
     store.add_entry("s", "commander", &postmortem("three")).unwrap();
     assert_eq!(texts_of(store.recent_entries_of_kind(EntryKind::Postmortem, 2).unwrap()), ["two", "three"]);
+}
+
+/// An action from the admin adding a mission titled `title`, as the record keeps it.
+fn added_mission(deployment_id: &str, title: &str) -> Envelope {
+    let action = Action::MissionAdd { title: title.into(), body: format!("{title}'s body") };
+    Envelope::new(Actor::from_caller(None, Via::Cli), Subject::in_deployment(deployment_id), Body::Action(action))
+}
+
+fn record_of(store: &dyn Store) -> Vec<RecordedEnvelope> {
+    store.envelopes_after(RECORD_START, RECORD_READ_LIMIT).unwrap()
+}
+
+fn sequences_of(recorded: &[RecordedEnvelope]) -> Vec<i64> {
+    recorded.iter().map(|kept| kept.sequence).collect()
+}
+
+fn ids_recorded(recorded: &[RecordedEnvelope]) -> Vec<String> {
+    recorded.iter().map(|kept| kept.envelope.id.to_string()).collect()
+}
+
+fn as_json(envelope: &Envelope) -> serde_json::Value {
+    serde_json::to_value(envelope).unwrap()
+}
+
+fn is_counting_up(sequences: &[i64]) -> bool {
+    sequences.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+pub fn the_record_comes_back_in_the_order_it_was_written(store: &dyn Store) {
+    let store = with_deployment(store);
+    let minted_first = added_mission(DEPLOYMENT_ID, "minted first");
+    let minted_second = added_mission(DEPLOYMENT_ID, "minted second");
+    store.append_envelope(Some(DEPLOYMENT_ID), &minted_second).unwrap();
+    store.append_envelope(Some(DEPLOYMENT_ID), &minted_first).unwrap();
+    store.append_envelope(None, &added_mission(DEPLOYMENT_ID, "about no deployment")).unwrap();
+    let recorded = record_of(store);
+    assert_eq!(ids_recorded(&recorded)[..2], [minted_second.id.to_string(), minted_first.id.to_string()], "written order, not ID order");
+    assert_eq!(recorded.len(), 3);
+    assert!(is_counting_up(&sequences_of(&recorded)));
+}
+
+pub fn the_record_is_read_on_from_a_place(store: &dyn Store) {
+    let store = with_deployment(store);
+    let titles = ["one", "two", "three"];
+    titles.iter().for_each(|title| store.append_envelope(Some(DEPLOYMENT_ID), &added_mission(DEPLOYMENT_ID, title)).unwrap());
+    let whole = record_of(store);
+    let after_first = store.envelopes_after(whole[0].sequence, 1).unwrap();
+    assert_eq!(ids_recorded(&after_first), ids_recorded(&whole[1..2]), "only the next one, within the limit");
+    assert!(store.envelopes_after(whole[2].sequence, RECORD_READ_LIMIT).unwrap().is_empty(), "nothing after the last");
+}
+
+pub fn a_recorded_envelope_is_found_whole_by_its_id(store: &dyn Store) {
+    let store = with_deployment(store);
+    let caused = Envelope { cause: Some(added_mission(DEPLOYMENT_ID, "cause").id), ..added_mission(DEPLOYMENT_ID, "kept whole") };
+    store.append_envelope(Some(DEPLOYMENT_ID), &caused).unwrap();
+    let found = store.envelope(caused.id).unwrap().unwrap();
+    assert_eq!(as_json(&found.envelope), as_json(&caused));
+    assert_eq!(found.sequence, record_of(store)[0].sequence);
+    assert!(store.envelope(added_mission(DEPLOYMENT_ID, "never written").id).unwrap().is_none());
+}
+
+pub fn a_repeated_envelope_is_recorded_once(store: &dyn Store) {
+    let store = with_deployment(store);
+    let envelope = added_mission(DEPLOYMENT_ID, "once");
+    store.append_envelope(Some(DEPLOYMENT_ID), &envelope).unwrap();
+    store.append_envelope(Some(DEPLOYMENT_ID), &envelope).unwrap();
+    assert_eq!(record_of(store).len(), 1);
+}
+
+pub fn deleting_a_deployment_deletes_its_record(store: &dyn Store) {
+    let store = with_deployment(store);
+    store.add_deployment(&deployment("o", 2)).unwrap();
+    store.append_envelope(Some(DEPLOYMENT_ID), &added_mission(DEPLOYMENT_ID, "gone")).unwrap();
+    let others = added_mission("o", "kept");
+    let about_none = added_mission("o", "kept too");
+    store.append_envelope(Some("o"), &others).unwrap();
+    store.append_envelope(None, &about_none).unwrap();
+    store.close_deployment(DEPLOYMENT_ID, 5).unwrap();
+    store.delete_deployment(DEPLOYMENT_ID).unwrap();
+    assert_eq!(ids_recorded(&record_of(store)), [others.id.to_string(), about_none.id.to_string()]);
+}
+
+pub fn the_record_is_counted_by_day_and_forgotten_from_its_start(store: &dyn Store) {
+    let store = with_deployment(store);
+    let written: Vec<Envelope> = ["one", "two", "three"].iter().map(|title| added_mission(DEPLOYMENT_ID, title)).collect();
+    written.iter().for_each(|envelope| store.append_envelope(Some(DEPLOYMENT_ID), envelope).unwrap());
+    let whole = record_of(store);
+    let days = store.record_days().unwrap();
+    let written_bytes: usize = written.iter().map(|envelope| as_json(envelope).to_string().len()).sum();
+    assert_eq!(days.len(), 1, "all written today: {days:?}");
+    assert_eq!((days[0].day, days[0].last_sequence), (day_of(now_ms()), whole[2].sequence));
+    assert!(days[0].byte_count >= written_bytes as i64, "{} < {written_bytes}", days[0].byte_count);
+
+    store.forget_envelopes_through(whole[1].sequence).unwrap();
+    assert_eq!(ids_recorded(&record_of(store)), ids_recorded(&whole[2..]));
+    store.forget_envelopes_through(whole[2].sequence).unwrap();
+    assert!(store.record_days().unwrap().is_empty());
+    store.append_envelope(Some(DEPLOYMENT_ID), &added_mission(DEPLOYMENT_ID, "after")).unwrap();
+    assert!(record_of(store)[0].sequence > whole[2].sequence, "a forgotten place is never used again");
+}
+
+pub fn a_readers_place_is_kept_and_replaced(store: &dyn Store) {
+    let store = with_deployment(store);
+    let place = |reader: &str, sequence: i64| ReaderPlace { reader: reader.into(), sequence, has_fallen_behind: false };
+    assert!(store.reader_places().unwrap().is_empty());
+    store.save_reader_place(&place("tcp", 3)).unwrap();
+    store.save_reader_place(&place("supabase", 1)).unwrap();
+    store.save_reader_place(&ReaderPlace { has_fallen_behind: true, ..place("tcp", 9) }).unwrap();
+    assert_eq!(store.reader_places().unwrap(), [place("supabase", 1), ReaderPlace { has_fallen_behind: true, ..place("tcp", 9) }]);
+}
+
+/// For an adapter's own test, since only it knows how to open its store
+/// again: what was recorded, and each reader's place, outlast the store.
+pub fn the_record_is_read_on_after_a_reopen(store: &dyn Store, reopen: impl Fn() -> Box<dyn Store>) {
+    let store = with_deployment(store);
+    let first = added_mission(DEPLOYMENT_ID, "before");
+    store.append_envelope(Some(DEPLOYMENT_ID), &first).unwrap();
+    let place = ReaderPlace { reader: "tcp".into(), sequence: record_of(store)[0].sequence, has_fallen_behind: false };
+    store.save_reader_place(&place).unwrap();
+    let reopened = reopen();
+    let second = added_mission(DEPLOYMENT_ID, "after");
+    reopened.append_envelope(Some(DEPLOYMENT_ID), &second).unwrap();
+    let saved_place = reopened.reader_places().unwrap();
+    assert_eq!(saved_place, [place.clone()]);
+    assert_eq!(ids_recorded(&reopened.envelopes_after(place.sequence, RECORD_READ_LIMIT).unwrap()), [second.id.to_string()]);
 }

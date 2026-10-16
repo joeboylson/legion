@@ -2272,6 +2272,8 @@ name = "legion-store"
 version = "0.1.0"
 dependencies = [
  "legion-proto",
+ "serde_json",
+ "ulid",
 ]
 
 [[package]]
@@ -2283,9 +2285,11 @@ dependencies = [
  "legion-store",
  "legion-store-postgres",
  "rustls",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
+ "ulid",
 ]
 
 [[package]]
@@ -2295,6 +2299,7 @@ dependencies = [
  "legion-proto",
  "legion-store",
  "rusqlite",
+ "serde_json",
  "ulid",
 ]
 
@@ -3067,6 +3072,8 @@ dependencies = [
  "bytes",
  "fallible-iterator 0.2.0",
  "postgres-protocol",
+ "serde_core",
+ "serde_json",
 ]
 
 [[package]]

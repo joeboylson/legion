@@ -3,9 +3,13 @@
 
 use std::sync::{Arc, LazyLock};
 
-use legion_proto::{Deployment, Entry, EntryKind, MissionId, NewEntry, Part};
-use legion_store::{now_ms, MissionRecord, PartCheckout, RunningSession, Store, Worktree, LEGIOND_STOPPED_REASON, RESTARTED_FRESH_REASON};
+use legion_proto::{Deployment, Entry, EntryKind, Envelope, MissionId, NewEntry, Part};
+use legion_store::{
+    envelope_columns, now_ms, recorded_envelope, EnvelopeColumns, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Store, Worktree,
+    LEGIOND_STOPPED_REASON, MILLISECONDS_PER_DAY, RESTARTED_FRESH_REASON,
+};
 use tokio_postgres::{types::FromSql, Row};
+use ulid::Ulid;
 
 use crate::postgres_database::{database_error, PostgresDatabase};
 
@@ -77,6 +81,18 @@ fn entry_from_row(row: &Row) -> Result<Entry, String> {
         text: column(row, "text")?,
         answers: column(row, "answers")?,
     })
+}
+
+fn recorded_envelope_from_row(row: &Row) -> Result<RecordedEnvelope, String> {
+    recorded_envelope(column(row, "sequence")?, column(row, "envelope")?)
+}
+
+fn record_day_from_row(row: &Row) -> Result<RecordDay, String> {
+    Ok(RecordDay { day: column(row, "day")?, last_sequence: column(row, "last_sequence")?, byte_count: column(row, "byte_count")? })
+}
+
+fn reader_place_from_row(row: &Row) -> Result<ReaderPlace, String> {
+    Ok(ReaderPlace { reader: column(row, "reader")?, sequence: column(row, "sequence")?, has_fallen_behind: column(row, "has_fallen_behind")? })
 }
 
 fn deployment_from_row(row: &Row) -> Result<Deployment, String> {
@@ -178,6 +194,7 @@ impl Store for PostgresStore {
                 "DELETE FROM entries WHERE deployment = $1",
                 "DELETE FROM missions WHERE deployment = $1",
                 "DELETE FROM running_sessions WHERE deployment = $1",
+                "DELETE FROM envelopes WHERE deployment = $1",
                 "DELETE FROM deployments WHERE id = $1",
             ],
             &[&deployment_id],
@@ -315,6 +332,63 @@ impl Store for PostgresStore {
         )?;
         Self::read_all(rows, running_session_from_row)
     }
+
+    fn append_envelope(&self, deployment_id: Option<&str>, envelope: &Envelope) -> Result<(), String> {
+        let EnvelopeColumns {
+            id, at_ms, type_name, name, actor_kind, actor_machine, actor_deployment, actor_position, actor_via,
+            subject_folder, subject_deployment, subject_mission, subject_part, subject_position, cause, reply_to, json,
+        } = envelope_columns(envelope)?;
+        self.database.execute(
+            "INSERT INTO envelopes (store, id, recorded_at_ms, at_ms, type, name, actor_kind, actor_machine, actor_deployment, actor_position, actor_via,
+                 deployment, subject_folder, subject_deployment, subject_mission, subject_part, subject_position, cause, reply_to, envelope)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+             ON CONFLICT (store, id) DO NOTHING",
+            &[
+                &self.name, &id, &now_ms(), &at_ms, &type_name, &name, &actor_kind, &actor_machine, &actor_deployment, &actor_position, &actor_via,
+                &deployment_id, &subject_folder, &subject_deployment, &subject_mission, &subject_part, &subject_position, &cause, &reply_to, &json,
+            ],
+        )
+    }
+
+    fn envelopes_after(&self, place: i64, limit: usize) -> Result<Vec<RecordedEnvelope>, String> {
+        let limit = i64::try_from(limit).map_err(|_| format!("can't ask for {limit} envelopes"))?;
+        let rows = self.database.query(
+            "SELECT sequence, envelope FROM envelopes WHERE store = $1 AND sequence > $2 ORDER BY sequence LIMIT $3",
+            &[&self.name, &place, &limit],
+        )?;
+        Self::read_all(rows, recorded_envelope_from_row)
+    }
+
+    fn envelope(&self, id: Ulid) -> Result<Option<RecordedEnvelope>, String> {
+        let found = self.database.query_optional("SELECT sequence, envelope FROM envelopes WHERE store = $1 AND id = $2", &[&self.name, &id.to_string()])?;
+        found.as_ref().map(recorded_envelope_from_row).transpose()
+    }
+
+    fn record_days(&self) -> Result<Vec<RecordDay>, String> {
+        let rows = self.database.query(
+            "SELECT recorded_at_ms / $2 AS day, max(sequence) AS last_sequence, sum(octet_length(envelope::TEXT))::BIGINT AS byte_count
+             FROM envelopes WHERE store = $1 GROUP BY day ORDER BY day",
+            &[&self.name, &MILLISECONDS_PER_DAY],
+        )?;
+        Self::read_all(rows, record_day_from_row)
+    }
+
+    fn forget_envelopes_through(&self, place: i64) -> Result<(), String> {
+        self.database.execute("DELETE FROM envelopes WHERE store = $1 AND sequence <= $2", &[&self.name, &place])
+    }
+
+    fn reader_places(&self) -> Result<Vec<ReaderPlace>, String> {
+        let rows = self.database.query("SELECT reader, sequence, has_fallen_behind FROM reader_places WHERE store = $1 ORDER BY reader", &[&self.name])?;
+        Self::read_all(rows, reader_place_from_row)
+    }
+
+    fn save_reader_place(&self, place: &ReaderPlace) -> Result<(), String> {
+        self.database.execute(
+            "INSERT INTO reader_places (store, reader, sequence, has_fallen_behind) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (store, reader) DO UPDATE SET sequence = EXCLUDED.sequence, has_fallen_behind = EXCLUDED.has_fallen_behind",
+            &[&self.name, &place.reader, &place.sequence, &place.has_fallen_behind],
+        )
+    }
 }
 
 #[cfg(test)]
@@ -368,6 +442,14 @@ mod tests {
         assert_eq!(first_postmortems.into_iter().map(|entry| entry.text).collect::<Vec<_>>(), ["first's"]);
         first.forget_running_session("same").unwrap();
         assert_eq!(second.running_sessions("second").unwrap(), [running("second", "same")], "only the first store's session went");
+        let first_add = Envelope::new(legion_proto::Actor::legion("m"), legion_proto::Subject::in_deployment("first"), legion_proto::Body::Event(legion_proto::EventBody::SetupChanged {}));
+        first.append_envelope(Some("first"), &first_add).unwrap();
+        first.save_reader_place(&ReaderPlace { reader: "tcp".into(), sequence: 1, has_fallen_behind: false }).unwrap();
+        assert!(second.envelopes_after(legion_store::RECORD_START, 10).unwrap().is_empty(), "a store reads only its own record");
+        assert!(second.envelope(first_add.id).unwrap().is_none());
+        assert!(second.record_days().unwrap().is_empty() && second.reader_places().unwrap().is_empty());
+        second.forget_envelopes_through(i64::MAX).unwrap();
+        assert_eq!(first.envelopes_after(legion_store::RECORD_START, 10).unwrap().len(), 1, "nor forgets another's");
         assert_eq!(database.store_names_starting_with("folder-a/").unwrap(), ["folder-a/first"]);
         assert_eq!(database.store_names_starting_with("").unwrap().len(), 2);
     }
@@ -382,6 +464,19 @@ mod tests {
         let reopened = PostgresDatabase::connect(connection_url.trim(), &schema).unwrap();
         let deployments = PostgresStore::open(Arc::new(reopened), "kept").deployments().unwrap();
         assert_eq!(deployments.into_iter().map(|deployment| deployment.id).collect::<Vec<_>>(), ["r"]);
+    }
+
+    #[test]
+    fn the_record_is_read_on_after_a_reopen_of_the_schema() {
+        let Some(connection_file) = test_connection_file() else { return };
+        let schema = unique_test_schema_name();
+        let database = throwaway_database(&connection_file, &schema);
+        let connection_url = std::fs::read_to_string(&connection_file).unwrap();
+        let reopen = || {
+            let reopened = PostgresDatabase::connect(connection_url.trim(), &schema).unwrap();
+            Box::new(PostgresStore::open(Arc::new(reopened), "kept")) as Box<dyn Store>
+        };
+        legion_store::testing::the_record_is_read_on_after_a_reopen(&PostgresStore::open(database, "kept"), reopen);
     }
 
     // legiond calls its store from tokio's own threads too.

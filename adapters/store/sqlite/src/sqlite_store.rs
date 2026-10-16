@@ -2,9 +2,13 @@
 
 use std::path::Path;
 
-use legion_proto::{Deployment, Entry, EntryKind, MissionId, NewEntry, Part};
-use legion_store::{now_ms, MissionRecord, PartCheckout, RunningSession, Store, Worktree, LEGIOND_STOPPED_REASON, RESTARTED_FRESH_REASON};
+use legion_proto::{Deployment, Entry, EntryKind, Envelope, MissionId, NewEntry, Part};
+use legion_store::{
+    envelope_columns, now_ms, recorded_envelope, EnvelopeColumns, MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Store, Worktree,
+    LEGIOND_STOPPED_REASON, MILLISECONDS_PER_DAY, RESTARTED_FRESH_REASON,
+};
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use ulid::Ulid;
 
 use crate::{
     schema::{SCHEMA, SCHEMA_VERSION},
@@ -48,6 +52,21 @@ fn entry_from_row(row: &Row) -> rusqlite::Result<Entry> {
         text: row.get(7)?,
         answers: row.get(8)?,
     })
+}
+
+fn recorded_envelope_from_row(row: &Row) -> rusqlite::Result<RecordedEnvelope> {
+    let json_text: String = row.get(1)?;
+    let unreadable = |problem: String| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, problem.into());
+    let json = serde_json::from_str(&json_text).map_err(|error| unreadable(error.to_string()))?;
+    recorded_envelope(row.get(0)?, json).map_err(unreadable)
+}
+
+fn record_day_from_row(row: &Row) -> rusqlite::Result<RecordDay> {
+    Ok(RecordDay { day: row.get(0)?, last_sequence: row.get(1)?, byte_count: row.get(2)? })
+}
+
+fn reader_place_from_row(row: &Row) -> rusqlite::Result<ReaderPlace> {
+    Ok(ReaderPlace { reader: row.get(0)?, sequence: row.get(1)?, has_fallen_behind: row.get::<_, i64>(2)? != 0 })
 }
 
 fn deployment_from_row(row: &Row) -> rusqlite::Result<Deployment> {
@@ -212,6 +231,7 @@ impl Store for SqliteStore {
             "DELETE FROM entries WHERE deployment = ?1",
             "DELETE FROM missions WHERE deployment = ?1",
             "DELETE FROM running_sessions WHERE deployment = ?1",
+            "DELETE FROM envelopes WHERE deployment = ?1",
             "DELETE FROM deployments WHERE id = ?1",
         ]
         .iter()
@@ -349,6 +369,58 @@ impl Store for SqliteStore {
             "SELECT deployment, position, mission, part, session_id FROM running_sessions WHERE deployment = ?1 ORDER BY position",
             [deployment_id],
             running_session_from_row,
+        )
+    }
+
+    fn append_envelope(&self, deployment_id: Option<&str>, envelope: &Envelope) -> Result<(), String> {
+        let EnvelopeColumns {
+            id, at_ms, type_name, name, actor_kind, actor_machine, actor_deployment, actor_position, actor_via,
+            subject_folder, subject_deployment, subject_mission, subject_part, subject_position, cause, reply_to, json,
+        } = envelope_columns(envelope)?;
+        self.execute(
+            "INSERT INTO envelopes (id, recorded_at_ms, at_ms, type, name, actor_kind, actor_machine, actor_deployment, actor_position, actor_via,
+                 deployment, subject_folder, subject_deployment, subject_mission, subject_part, subject_position, cause, reply_to, envelope)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+             ON CONFLICT (id) DO NOTHING",
+            params![
+                id, now_ms(), at_ms, type_name, name, actor_kind, actor_machine, actor_deployment, actor_position, actor_via,
+                deployment_id, subject_folder, subject_deployment, subject_mission, subject_part, subject_position, cause, reply_to, json.to_string()
+            ],
+        )
+    }
+
+    fn envelopes_after(&self, place: i64, limit: usize) -> Result<Vec<RecordedEnvelope>, String> {
+        let limit = i64::try_from(limit).map_err(|_| format!("can't ask for {limit} envelopes"))?;
+        self.query_all("SELECT sequence, envelope FROM envelopes WHERE sequence > ?1 ORDER BY sequence LIMIT ?2", params![place, limit], recorded_envelope_from_row)
+    }
+
+    fn envelope(&self, id: Ulid) -> Result<Option<RecordedEnvelope>, String> {
+        self.database
+            .query_row("SELECT sequence, envelope FROM envelopes WHERE id = ?1", [id.to_string()], recorded_envelope_from_row)
+            .optional()
+            .map_err(database_error)
+    }
+
+    fn record_days(&self) -> Result<Vec<RecordDay>, String> {
+        self.query_all(
+            "SELECT recorded_at_ms / ?1 AS day, max(sequence), sum(length(CAST(envelope AS BLOB))) FROM envelopes GROUP BY day ORDER BY day",
+            [MILLISECONDS_PER_DAY],
+            record_day_from_row,
+        )
+    }
+
+    fn forget_envelopes_through(&self, place: i64) -> Result<(), String> {
+        self.execute("DELETE FROM envelopes WHERE sequence <= ?1", [place])
+    }
+
+    fn reader_places(&self) -> Result<Vec<ReaderPlace>, String> {
+        self.query_all("SELECT reader, sequence, has_fallen_behind FROM reader_places ORDER BY reader", [], reader_place_from_row)
+    }
+
+    fn save_reader_place(&self, place: &ReaderPlace) -> Result<(), String> {
+        self.execute(
+            "INSERT OR REPLACE INTO reader_places (reader, sequence, has_fallen_behind) VALUES (?1, ?2, ?3)",
+            params![place.reader, place.sequence, place.has_fallen_behind],
         )
     }
 }

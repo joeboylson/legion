@@ -1,6 +1,8 @@
 //! The tables a SQLite store keeps, and which version of them it's on.
 
-/// Kept in the database's `user_version`. 1: missions are named by ULID, not number.
+/// Kept in the database's `user_version`. 1: missions are named by ULID, not
+/// number. Tables added since (the action record) need no conversion, so
+/// they don't move it.
 pub const SCHEMA_VERSION: i64 = 1;
 
 pub const SCHEMA: &str = "
@@ -66,5 +68,40 @@ CREATE TABLE IF NOT EXISTS running_sessions (
     part INTEGER,
     session_id TEXT NOT NULL,
     PRIMARY KEY (deployment, position)
+);
+-- The action record: every envelope in the order it was written. AUTOINCREMENT
+-- so a forgotten envelope's place is never used again, which readers rely on.
+-- `deployment` is the deployment whose record it is; the rest are the
+-- envelope's own fields, for querying, beside the whole envelope as JSON.
+CREATE TABLE IF NOT EXISTS envelopes (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    recorded_at_ms INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    actor_machine TEXT,
+    actor_deployment TEXT,
+    actor_position TEXT,
+    actor_via TEXT,
+    deployment TEXT,
+    subject_folder TEXT,
+    subject_deployment TEXT,
+    subject_mission TEXT,
+    subject_part INTEGER,
+    subject_position TEXT,
+    cause TEXT,
+    reply_to TEXT,
+    envelope TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS envelopes_by_deployment ON envelopes(deployment, sequence);
+CREATE INDEX IF NOT EXISTS envelopes_by_cause ON envelopes(cause);
+CREATE INDEX IF NOT EXISTS envelopes_by_name ON envelopes(name, sequence);
+-- How far each reader of the record (a hook or an adapter) has handled it.
+CREATE TABLE IF NOT EXISTS reader_places (
+    reader TEXT PRIMARY KEY,
+    sequence INTEGER NOT NULL,
+    has_fallen_behind INTEGER NOT NULL DEFAULT 0
 );
 ";

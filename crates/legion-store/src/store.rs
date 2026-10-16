@@ -1,13 +1,15 @@
 //! The Store trait: what legiond keeps about deployments, their missions and
-//! their logs. Log entries are only ever added, and an entry's ID counts up
-//! within its store. Every adapter must pass the behavior suite in `testing`.
+//! their logs, and the action record. Log entries are only ever added, and
+//! an entry's ID counts up within its store. Every adapter must pass the
+//! behavior suite in `testing`.
 
-use legion_proto::{Deployment, Entry, EntryKind, LogFilter, Mission, MissionId, NewEntry};
+use legion_proto::{Deployment, Entry, EntryKind, Envelope, LogFilter, Mission, MissionId, NewEntry};
+use ulid::Ulid;
 
 use crate::{
     entry_filter::entries_matching,
     mission_standing::mission_standing,
-    records::{MissionRecord, PartCheckout, RunningSession, Worktree},
+    records::{MissionRecord, PartCheckout, ReaderPlace, RecordDay, RecordedEnvelope, RunningSession, Worktree},
 };
 
 pub trait Store {
@@ -18,8 +20,9 @@ pub trait Store {
     fn set_deployment_pipeline(&self, deployment_id: &str, pipeline: &str) -> Result<(), String>;
     fn reopen_deployment(&self, deployment_id: &str) -> Result<(), String>;
     fn close_deployment(&self, deployment_id: &str, closed_ms: i64) -> Result<(), String>;
-    /// Removes a closed deployment and everything recorded about it, at once.
-    /// An open deployment's log stays, so this refuses one.
+    /// Removes a closed deployment and everything recorded about it, at once,
+    /// its share of the action record too. An open deployment's log stays,
+    /// so this refuses one.
     fn delete_deployment(&self, deployment_id: &str) -> Result<(), String>;
 
     fn add_mission(&self, mission: &MissionId, deployment_id: &str, title: &str, file: &str) -> Result<(), String>;
@@ -60,6 +63,24 @@ pub trait Store {
     fn forget_running_sessions(&self, deployment_id: &str) -> Result<(), String>;
     /// By position.
     fn running_sessions(&self, deployment_id: &str) -> Result<Vec<RunningSession>, String>;
+
+    /// Adds an envelope to the end of the action record, stamped with when
+    /// it's written, unless the record already has one with its ID: a
+    /// repeat is dropped. `deployment_id` is the deployment whose record it
+    /// belongs to; none for what's about no deployment.
+    fn append_envelope(&self, deployment_id: Option<&str>, envelope: &Envelope) -> Result<(), String>;
+    /// Up to `limit` envelopes written after `place`, in the order they were written.
+    fn envelopes_after(&self, place: i64, limit: usize) -> Result<Vec<RecordedEnvelope>, String>;
+    fn envelope(&self, id: Ulid) -> Result<Option<RecordedEnvelope>, String>;
+    /// Each day the record has envelopes from, oldest first.
+    fn record_days(&self) -> Result<Vec<RecordDay>, String>;
+    /// Forgets the record's envelopes up to and including `place`. Places
+    /// still count on from where they were.
+    fn forget_envelopes_through(&self, place: i64) -> Result<(), String>;
+    /// Every reader's place, by reader.
+    fn reader_places(&self) -> Result<Vec<ReaderPlace>, String>;
+    /// Replaces the reader's place, or adds it.
+    fn save_reader_place(&self, place: &ReaderPlace) -> Result<(), String>;
 
     /// A deployment's mission IDs, oldest first, without working out where each stands.
     fn mission_ids(&self, deployment_id: &str) -> Result<Vec<MissionId>, String> {
