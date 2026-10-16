@@ -5,17 +5,16 @@
 
 mod common;
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
-use common::{ThrowawayLegion, OPERATOR};
-use futures_util::{SinkExt, StreamExt};
+use common::{
+    envelope_socket::{dial, first_envelope, from_admin, next_envelope, next_result, send, send_text, watch},
+    ThrowawayLegion, OPERATOR,
+};
 use legion_proto::{Action, ActionResult, Actor, ActorKind, Body, Caller, Command, Entry, EntryKind, Envelope, EventBody, NewEntry, Outcome, Reply, Subject, Via};
 use serde_json::json;
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    net::UnixStream,
-};
-use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::WebSocketStream;
 
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 const POLL_GAP: Duration = Duration::from_millis(100);
@@ -23,11 +22,6 @@ const POLL_GAP: Duration = Duration::from_millis(100);
 const QUIET_WAIT: Duration = Duration::from_secs(2);
 const DROPPED_TITLE: &str = "Dropped in the inbox";
 const INBOX_FOLDER_NAME: &str = "inbox";
-
-async fn dial(socket: &Path) -> WebSocketStream<UnixStream> {
-    let stream = UnixStream::connect(socket).await.unwrap();
-    tokio_tungstenite::client_async("ws://legiond/ws", stream).await.unwrap().0
-}
 
 /// legiond binds its web address a moment after its socket.
 async fn dial_web(port: u16) -> WebSocketStream<impl AsyncRead + AsyncWrite + Unpin> {
@@ -45,30 +39,6 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-async fn send_text<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut WebSocketStream<S>, text: String) {
-    websocket.send(Message::Text(text.into())).await.unwrap();
-}
-
-async fn send<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut WebSocketStream<S>, envelope: &Envelope) {
-    send_text(websocket, serde_json::to_string(envelope).unwrap()).await;
-}
-
-async fn next_envelope<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut WebSocketStream<S>) -> Envelope {
-    loop {
-        let Message::Text(text) = websocket.next().await.unwrap().unwrap() else { continue };
-        return serde_json::from_str(&text).unwrap();
-    }
-}
-
-async fn next_result<S: AsyncRead + AsyncWrite + Unpin>(websocket: &mut WebSocketStream<S>) -> (Envelope, ActionResult) {
-    loop {
-        let envelope = next_envelope(websocket).await;
-        if let Body::Result(result) = envelope.body.clone() {
-            return (envelope, result);
-        }
-    }
-}
-
 fn error_of(result: &ActionResult) -> &str {
     match &result.outcome {
         Outcome::Error(error) => error,
@@ -76,9 +46,6 @@ fn error_of(result: &ActionResult) -> &str {
     }
 }
 
-fn from_admin(subject: Subject, action: Action) -> Envelope {
-    Envelope::new(Actor::from_caller(None, Via::Cli), subject, Body::Action(action))
-}
 
 fn in_deployment(deployment: &str) -> Subject {
     Subject { deployment: Some(deployment.into()), ..Subject::default() }
@@ -205,17 +172,12 @@ async fn a_mission_dropped_in_a_folder_comes_in_through_the_door() {
     std::fs::write(&settings_file, settings.to_string()).unwrap();
     let inbox = legion.repo.join(INBOX_FOLDER_NAME);
     std::fs::create_dir_all(&inbox).unwrap();
+    let mut watcher = watch(&legion.socket).await;
     std::fs::write(inbox.join("new.md"), format!("# {DROPPED_TITLE}\nSay echo.")).unwrap();
 
-    let started = std::time::Instant::now();
-    loop {
-        let Reply::Missions { missions } = legion.send(Command::MissionList { deployment: deployment.clone() }).await else { panic!("no missions") };
-        if missions.iter().any(|mission| mission.title == DROPPED_TITLE) {
-            break;
-        }
-        assert!(started.elapsed() < WAIT_LIMIT, "the dropped mission never came in");
-        tokio::time::sleep(POLL_GAP).await;
-    }
+    let added = first_envelope(&mut watcher, |envelope| matches!(&envelope.body, Body::Event(EventBody::EntryAdded { entry }) if entry.kind == EntryKind::MissionAdded && entry.text == DROPPED_TITLE)).await;
+    // Only the door gives an entry a cause: an adapter adding the mission itself couldn't.
+    assert!(added.cause.is_some(), "{added:?}");
     // Filed away just after it's added.
     common::wait_for(|| inbox.join("taken/new.md").exists().then_some(()));
 }
