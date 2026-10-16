@@ -556,7 +556,7 @@ fn handoff_decision(choice: &str) -> Decision {
         DecisionOption { condition: "the work is committed".into(), next: "reviewer".into() },
         DecisionOption { condition: "the plan is wrong".into(), next: "planner".into() },
     ];
-    let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "Add a hello file".into(), round: 1, minutes_on_step: Some(12) };
+    let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "Add a hello file".into(), round: 1, seconds_on_step: Some(720) };
     Decision { kind: DecisionKind::Handoff, decided_by, options, choice: choice.into(), situation, text: "built and committed".into() }
 }
 

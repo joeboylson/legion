@@ -49,8 +49,9 @@ pub struct HandoffSituation {
     pub mission_title: String,
     /// How many times this operator had handed this mission on before.
     pub round: u32,
-    /// Since the mission last came to this operator, or was started with it.
-    pub minutes_on_step: Option<u64>,
+    /// Since the mission last came to this operator or its session started
+    /// on it, whichever was later; or since the mission was added.
+    pub seconds_on_step: Option<u64>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]

@@ -18,7 +18,7 @@ use crate::{
 };
 
 const DONE_CHOICE: &str = "done";
-const MILLISECONDS_PER_MINUTE: i64 = 60 * 1000;
+const MILLISECONDS_PER_SECOND: i64 = 1000;
 
 /// Who a choice sends the work to: `checker, reviewer` is two.
 fn targets(choice: &str) -> impl Iterator<Item = &str> {
@@ -70,23 +70,25 @@ pub fn pipeline_options(pipeline: &Pipeline, operator: &str) -> Vec<DecisionOpti
 }
 
 /// How many times the operator had handed the mission on before, and how
-/// long since it last came to them (or the mission began), from its log.
+/// long they've been on this step, from its log: since the work last came
+/// to them or their session started on it, whichever was later, so waiting
+/// for a session doesn't count; or since the mission was added.
 pub fn handoff_situation(pipeline: &str, mission_title: &str, entry: &Entry, history: &[Entry]) -> HandoffSituation {
     let operator = operator_of_position(&entry.from);
     let earlier: Vec<&Entry> = history.iter().filter(|past| past.id < entry.id).collect();
     let is_operators_handoff = |past: &&&Entry| handoff_choice(past).is_some() && operator_of_position(&past.from) == operator;
     let round = earlier.iter().filter(is_operators_handoff).count();
-    let came_to_operator = earlier
-        .iter()
-        .rev()
-        .filter_map(|past| handoff_choice(past).filter(|(choice, _)| targets(choice).any(|target| target == operator)).map(|_| past.at_ms))
-        .next();
-    let step_started = came_to_operator.or(earlier.first().map(|first| first.at_ms));
+    let is_step_start = |past: &&&Entry| {
+        let came_to_operator = handoff_choice(past).is_some_and(|(choice, _)| targets(&choice).any(|target| target == operator));
+        let operator_started = past.kind == EntryKind::SessionStarted && operator_of_position(&past.from) == operator;
+        came_to_operator || operator_started
+    };
+    let step_started = earlier.iter().rev().find(is_step_start).or(earlier.first()).map(|start| start.at_ms);
     HandoffSituation {
         pipeline: pipeline.into(),
         mission_title: mission_title.into(),
         round: u32::try_from(round).unwrap_or(u32::MAX),
-        minutes_on_step: step_started.and_then(|started| u64::try_from((entry.at_ms - started) / MILLISECONDS_PER_MINUTE).ok()),
+        seconds_on_step: step_started.and_then(|started| u64::try_from((entry.at_ms - started) / MILLISECONDS_PER_SECOND).ok()),
     }
 }
 
@@ -147,12 +149,12 @@ mod tests {
     use legion_proto::{DecisionOutcome, Judgment};
 
     fn entry(id: i64, from: &str, kind: EntryKind, text: &str) -> Entry {
-        Entry { id, deployment: "d".into(), at_ms: id * MILLISECONDS_PER_MINUTE, mission: Some(test_mission_id(1)), from: from.into(), to: None, kind, text: text.into(), answers: None }
+        Entry { id, deployment: "d".into(), at_ms: id * 60 * MILLISECONDS_PER_SECOND, mission: Some(test_mission_id(1)), from: from.into(), to: None, kind, text: text.into(), answers: None }
     }
 
     fn decided(id: u128, by: &str, choice: &str) -> DecisionRecord {
         let decided_by = Decider { position: by.into(), operator: operator_of_position(by).into(), harness: None, model: None };
-        let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "t".into(), round: 0, minutes_on_step: None };
+        let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "t".into(), round: 0, seconds_on_step: None };
         let decision = Decision { kind: DecisionKind::Handoff, decided_by, options: vec![], choice: choice.into(), situation, text: String::new() };
         DecisionRecord { id: Ulid(id), at_ms: 0, deployment: "d".into(), mission: Some(test_mission_id(1)), decision, judgment: None, judged_at_ms: None }
     }
@@ -191,15 +193,19 @@ mod tests {
     #[test]
     fn the_situation_counts_rounds_and_time_since_the_work_came() {
         let history = [
-            entry(1, LEGION, EntryKind::Note, "mission added"),
+            entry(1, HUMAN, EntryKind::MissionAdded, "Add a hello file"),
+            entry(2, "planner", EntryKind::SessionStarted, "planner started"),
             entry(3, "planner", EntryKind::Handoff, "→ builder: plan"),
+            entry(4, "builder", EntryKind::SessionStarted, "builder started"),
             entry(10, "builder", EntryKind::Handoff, "→ reviewer: built"),
             entry(12, "reviewer", EntryKind::Handoff, "→ builder: fix"),
         ];
         let now = entry(20, "builder", EntryKind::Handoff, "→ reviewer: fixed");
         let situation = handoff_situation("feature", "Add a hello file", &now, &history);
-        assert_eq!((situation.round, situation.minutes_on_step), (1, Some(8)));
-        let planner = handoff_situation("feature", "t", &history[1], &history);
-        assert_eq!((planner.round, planner.minutes_on_step), (0, Some(2)));
+        assert_eq!((situation.round, situation.seconds_on_step), (1, Some(8 * 60)));
+        let planner = handoff_situation("feature", "t", &history[2], &history);
+        assert_eq!((planner.round, planner.seconds_on_step), (0, Some(60)), "waiting for the planner's session doesn't count");
+        let builder = handoff_situation("feature", "t", &history[4], &history);
+        assert_eq!(builder.seconds_on_step, Some(6 * 60), "the session started after the work came");
     }
 }

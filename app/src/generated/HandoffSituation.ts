@@ -9,6 +9,7 @@ export type HandoffSituation = { pipeline: string, mission_title: string,
  */
 round: number, 
 /**
- * Since the mission last came to this operator, or was started with it.
+ * Since the mission last came to this operator or its session started
+ * on it, whichever was later; or since the mission was added.
  */
-minutes_on_step: bigint | null, };
+seconds_on_step: bigint | null, };

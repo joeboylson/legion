@@ -20,14 +20,15 @@ a row in the deployment store's `decisions` table:
 | `decided_by_harness`, `decided_by_model` | `claude` or `opencode`, and its model |
 | `options` | the pipeline's choices for that operator: `[{condition, next}]` |
 | `choice` | who it went to: an operator, several (`checker, reviewer`), `commander` or `done` |
-| `situation` | `{pipeline, mission_title, round, minutes_on_step}` |
+| `situation` | `{pipeline, mission_title, round, seconds_on_step}` |
 | `text` | the note that went with it, scrubbed of secrets |
 | `decision` | the whole decision as JSON |
 | `outcome`, `reason`, `evidence`, `judged_at_ms` | how it turned out, once judged |
 
 `round` is how many times this operator had handed the mission on before.
-`minutes_on_step` is the time since the mission last came to them, or since
-it began.
+`seconds_on_step` is the time since the mission last came to them or their
+session started on it, whichever was later, so time spent waiting for a
+session doesn't count; with neither, since the mission was added.
 
 ## How it's judged
 

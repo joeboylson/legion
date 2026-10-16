@@ -691,7 +691,7 @@ mod tests {
     fn sample_decision() -> Decision {
         let decided_by = Decider { position: "builder".into(), operator: "builder".into(), harness: Some("claude".into()), model: None };
         let options = vec![DecisionOption { condition: "work is committed".into(), next: "reviewer".into() }];
-        let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "Add a hello file".into(), round: 0, minutes_on_step: Some(3) };
+        let situation = HandoffSituation { pipeline: "feature".into(), mission_title: "Add a hello file".into(), round: 0, seconds_on_step: Some(180) };
         Decision { kind: DecisionKind::Handoff, decided_by, options, choice: "reviewer".into(), situation, text: "built".into() }
     }
 
