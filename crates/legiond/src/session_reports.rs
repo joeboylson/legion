@@ -51,7 +51,14 @@ impl Daemon {
         let subject = Subject { deployment: Some(deployment), mission: mission.map(String::from), position: Some(position), ..Subject::default() };
         let ActivityReport { activity, detail, addon_version, model, context_percent, final_answer } = report;
         let action = Action::SessionReport { activity, detail, addon_version, model, context_percent, final_answer };
-        self.act_unwaited(Envelope::new(actor, subject, Body::Action(action))).map(|_| true)
+        let taken = self.act_unwaited(Envelope::new(actor, subject, Body::Action(action)));
+        // The session can end, or its deployment go, between the check above and the door.
+        let is_session_gone = || !self.state.lock().unwrap().sessions.contains_key(session_id);
+        match taken {
+            Ok(_) => Ok(true),
+            Err(_) if is_session_gone() => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// The door's side of a report: the session it's from takes it.
