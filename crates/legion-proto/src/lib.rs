@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod time_span;
 pub mod tools;
 
 /// Every name the new version uses comes from this, so it can run beside
@@ -179,7 +180,12 @@ pub enum Command {
     DeploymentRepipe { deployment: String, pipeline: String },
     MissionAdd { deployment: String, title: String, body: String },
     MissionList { deployment: String },
-    MissionRead { deployment: String, mission: u32 },
+    /// No mission: the one the calling session holds.
+    MissionRead {
+        deployment: String,
+        #[serde(default)]
+        mission: Option<u32>,
+    },
     /// Moves the base branch up to a done mission's branch, replaying it
     /// and running the folder's check first if the base has moved on.
     MissionFinish { deployment: String, mission: u32 },
@@ -274,6 +280,9 @@ pub struct LogFilter {
     /// Questions and decisions that have no answer yet, only.
     #[serde(default)]
     pub open_questions: bool,
+    /// Only the newest this many of the entries that match.
+    #[serde(default)]
+    pub limit: Option<u32>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]

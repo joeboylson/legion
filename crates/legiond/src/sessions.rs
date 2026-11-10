@@ -14,7 +14,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 
 use crate::{
     constants::{
-        ADDON_PERMISSION_MODE_ENV, ADDON_SESSION_ENV, ADDON_SOCKET_ENV, AUTOCOMPACT_PERCENT_ENV,
+        ADDON_PERMISSION_MODE_ENV, ADDON_SESSION_ENV, ADDON_SOCKET_ENV, AUTOCOMPACT_PERCENT_ENV, CLAUDE_AI_SERVERS_ENV,
         CHILD_SESSION_MARKERS, ENDED_SCREEN_DRAIN_LIMIT, ENDED_STDERR_LINES, HINDSIGHT_NO_CAPTURE, STDERR_FILE_EXTENSION, STDERR_FOLDER_NAME, TERMINAL_COLUMNS, TERMINAL_HISTORY_LINES, TERMINAL_READ_BUFFER_BYTES, TERMINAL_ROWS,
         TERMINAL_TYPE,
     },
@@ -188,6 +188,8 @@ fn claude_command(daemon: &Daemon, request: &SpawnRequest, arguments: &[String],
     command.args(arguments);
     command.env(ADDON_SOCKET_ENV, &config.socket_path);
     command.env(ADDON_SESSION_ENV, session_id);
+    // With --strict-mcp-config these stay out already; this says so twice.
+    command.env(CLAUDE_AI_SERVERS_ENV.0, CLAUDE_AI_SERVERS_ENV.1);
     if let Some(mode) = request.permission_mode {
         command.env(ADDON_PERMISSION_MODE_ENV, mode.flag_value());
     }

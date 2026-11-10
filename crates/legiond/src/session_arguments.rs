@@ -43,9 +43,13 @@ pub fn legion_tools_config(binary_folder: &Path, socket_path: &Path, deployment_
 /// `system_prompt_file` holds the plan's system prompt. Passed as a file, the
 /// prompt stays out of the session's command line, where a `pkill -f` run by
 /// any session could match its words and end it.
-pub fn session_arguments(plan: &LaunchPlan, tools_config: &str, system_prompt_file: &Path) -> Vec<String> {
+/// Only Legion's tools and `kept_servers_file`'s servers load
+/// (`--strict-mcp-config`): claude.ai's connectors and plugins' servers stay
+/// out, since each server's tools fill every session's first turn.
+pub fn session_arguments(plan: &LaunchPlan, tools_config: &str, kept_servers_file: Option<&Path>, system_prompt_file: &Path) -> Vec<String> {
     let settings = ["--settings".to_string(), SESSION_SETTINGS_JSON.to_string()];
-    let tools = ["--mcp-config".to_string(), tools_config.to_string()];
+    let kept_servers = kept_servers_file.map(|path| path.to_string_lossy().into_owned());
+    let tools = ["--strict-mcp-config".to_string(), "--mcp-config".to_string(), tools_config.to_string()].into_iter().chain(kept_servers);
     let system_prompt = ["--append-system-prompt-file".to_string(), system_prompt_file.to_string_lossy().into_owned()];
     let allowed = std::iter::once("--allowedTools".to_string())
         .chain(std::iter::once(legion_tools_rule()))
@@ -96,7 +100,7 @@ mod tests {
 
     #[test]
     fn always_allows_legions_tools_and_ends_with_the_prompt() {
-        let arguments = session_arguments(&plan(&[], &[], None), "{}", Path::new("prompt.md"));
+        let arguments = session_arguments(&plan(&[], &[], None), "{}", None, Path::new("prompt.md"));
         assert!(arguments.contains(&legion_tools_rule()));
         assert_eq!(arguments[arguments.len() - 2..], ["--".to_string(), "go".to_string()]);
         assert!(!arguments.contains(&"--disallowedTools".to_string()));
@@ -105,7 +109,7 @@ mod tests {
 
     #[test]
     fn the_system_prompt_goes_by_file_not_on_the_command_line() {
-        let arguments = session_arguments(&plan(&[], &[], None), "{}", Path::new("/prompts/builder.md"));
+        let arguments = session_arguments(&plan(&[], &[], None), "{}", None, Path::new("/prompts/builder.md"));
         let flag_at = arguments.iter().position(|argument| argument == "--append-system-prompt-file").unwrap();
         assert_eq!(arguments[flag_at + 1], "/prompts/builder.md");
         assert!(!arguments.contains(&"be good".to_string()));
@@ -113,7 +117,7 @@ mod tests {
 
     #[test]
     fn operator_rules_and_model_are_passed_on() {
-        let arguments = session_arguments(&plan(&["Edit(src/**)"], &["Bash(rm:*)"], Some("haiku")), "{}", Path::new("prompt.md"));
+        let arguments = session_arguments(&plan(&["Edit(src/**)"], &["Bash(rm:*)"], Some("haiku")), "{}", None, Path::new("prompt.md"));
         let position_of = |value: &str| arguments.iter().position(|argument| argument == value).unwrap();
         assert!(position_of("Edit(src/**)") > position_of("--allowedTools"));
         assert_eq!(position_of("Bash(rm:*)"), position_of("--disallowedTools") + 1);
@@ -123,16 +127,23 @@ mod tests {
     #[test]
     fn a_permission_mode_is_passed_on() {
         let with_mode = LaunchPlan { permission_mode: Some(PermissionMode::Auto), ..plan(&[], &[], None) };
-        let arguments = session_arguments(&with_mode, "{}", Path::new("prompt.md"));
+        let arguments = session_arguments(&with_mode, "{}", None, Path::new("prompt.md"));
         let flag_at = arguments.iter().position(|argument| argument == "--permission-mode").unwrap();
         assert_eq!(arguments[flag_at + 1], "auto");
-        assert!(!session_arguments(&plan(&[], &[], None), "{}", Path::new("prompt.md")).contains(&"--permission-mode".to_string()));
+        assert!(!session_arguments(&plan(&[], &[], None), "{}", None, Path::new("prompt.md")).contains(&"--permission-mode".to_string()));
     }
 
     #[test]
     fn skills_from_claude_ai_stay_out_and_tools_come_in() {
-        let arguments = session_arguments(&plan(&[], &[], None), "CONFIG", Path::new("prompt.md"));
-        assert_eq!(arguments[0..4], ["--settings".to_string(), SESSION_SETTINGS_JSON.to_string(), "--mcp-config".to_string(), "CONFIG".to_string()]);
+        let arguments = session_arguments(&plan(&[], &[], None), "CONFIG", None, Path::new("prompt.md"));
+        assert_eq!(arguments[0..5], ["--settings", SESSION_SETTINGS_JSON, "--strict-mcp-config", "--mcp-config", "CONFIG"].map(String::from));
+        assert_eq!(arguments[5], "--append-system-prompt-file");
+    }
+
+    #[test]
+    fn kept_servers_load_from_their_file_beside_legions() {
+        let arguments = session_arguments(&plan(&[], &[], None), "CONFIG", Some(Path::new("/prompts/d-builder.mcp.json")), Path::new("prompt.md"));
+        assert_eq!(arguments[3..6], ["--mcp-config", "CONFIG", "/prompts/d-builder.mcp.json"].map(String::from));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::{
     store::RunningSession,
 };
 
-const LEGION_RESTARTED_COMMANDER_PROMPT: &str = "Legion restarted, and you with it. Every session in the deployment was cut off; Legion is starting again, under the same name and as the machine has room, the operator holding each started mission and every operator that was on a handed-off one. Operators that had finished their step on a started mission don't come back: start any of them again if the work still needs them. Read the deployment log and the missions with your tools, and carry on from there.";
+const LEGION_RESTARTED_COMMANDER_PROMPT: &str = "Legion restarted, and you with it. Every session in the deployment was cut off; Legion is starting again, under the same name and as the machine has room, the operator holding each started mission and every operator that was on a handed-off one. Operators that had finished their step on a started mission don't come back: start any of them again if the work still needs them.";
 
 pub fn restarted_operator_prompt(mission: u32, part: Option<u32>) -> String {
     let on_part = part.map(|number| format!(", on part {number}")).unwrap_or_default();
@@ -78,7 +78,7 @@ impl Daemon {
         deployments_to_restore.into_iter().for_each(|(deployment_id, restores)| {
             let cut_off = "legiond restarted, which cut off every session in this deployment".to_string();
             self.post_legion_entry(&deployment_id, note(None, None, cut_off));
-            if let Err(error) = self.start_session(&deployment_id, COMMANDER, None, LEGION, Some(LEGION_RESTARTED_COMMANDER_PROMPT.into())) {
+            if let Err(error) = self.start_session(&deployment_id, COMMANDER, None, LEGION, Some(self.commander_restart_prompt(&deployment_id, LEGION_RESTARTED_COMMANDER_PROMPT))) {
                 self.post_legion_entry(&deployment_id, note(Some(HUMAN), None, format!("couldn't start the commander again: {error}")));
             }
             self.state.lock().unwrap().pending_restores.extend(restores);

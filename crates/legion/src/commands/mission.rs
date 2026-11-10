@@ -80,13 +80,13 @@ pub async fn run(ctx: &mut Context, action: Option<MissionAction>, inputs: Missi
         MissionAction::Read => {
             let number = ctx.ask.pick(inputs.number, "Which mission?", mission_items(&all, |_| true), "--number", &empty)?;
             if !inputs.watch {
-                show(&ctx.send(Command::MissionRead { deployment: deployment.id, mission: number }).await?);
+                show(&ctx.send(Command::MissionRead { deployment: deployment.id, mission: Some(number) }).await?);
                 return Ok(());
             }
             // Watched, it shows where it stands and each step so far, as they come.
             let live = start(true, ctx.ask.is_interactive())?;
             loop {
-                let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: number }).await? else { return Err("unexpected reply".into()) };
+                let Reply::Mission { mission, .. } = ctx.send(Command::MissionRead { deployment: deployment.id.clone(), mission: Some(number) }).await? else { return Err("unexpected reply".into()) };
                 let filter = LogFilter { mission: Some(number), ..Default::default() };
                 let Reply::Entries { entries } = ctx.send(Command::Log { deployment: deployment.id.clone(), filter }).await? else { return Err("unexpected reply".into()) };
                 if !present(live.as_ref(), &mission_view(&mission, &entries))? {

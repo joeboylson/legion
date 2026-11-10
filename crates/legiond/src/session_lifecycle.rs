@@ -11,7 +11,7 @@ use crate::{
     session_commands::{is_busy, StartRequest},
     setup::{read_operator, read_pipeline},
     check_ins::{check_in_request, is_check_in_due},
-    context_handover::{fresh_start_prompt, HandoverPhase},
+    context_handover::{commander_restart_prompt, fresh_start_prompt, newest_commander_handoff, HandoverPhase, COMMANDER_FULL_WHY},
     constants::{DEPLOYMENT_CLOSED_REASON, LEGIOND_STOPPED_REASON, MISSION_FINISHED_REASON, SECONDS_PER_MINUTE, COMMANDER_RESTART_GAP_MS, DEFAULT_OPERATOR_COPY_LIMIT, MAX_WORKAROUND_ATTEMPTS, SESSION_START_GRACE},
     daemon::Daemon,
     handoff_route::handoff_parts,
@@ -21,7 +21,7 @@ use crate::{
     terminal_key::TerminalKey,
 };
 
-const COMMANDER_RESTARTED_PROMPT: &str = "Your last session ended by itself, and Legion started you again. Read the deployment log and the missions with your tools, and carry on from there.";
+const COMMANDER_ENDED_WHY: &str = "Your last session ended by itself, and Legion started you again.";
 
 pub fn can_restart_commander(last_restart_ms: Option<i64>, now: i64) -> bool {
     last_restart_ms.is_none_or(|last| now - last >= COMMANDER_RESTART_GAP_MS)
@@ -123,23 +123,40 @@ impl Daemon {
             self.post_legion_entry(&session.deployment, entry(EntryKind::Note, Some(HUMAN), None, text.into()));
             return;
         }
-        let restart_entry = match self.start_session(&session.deployment, COMMANDER, None, LEGION, Some(COMMANDER_RESTARTED_PROMPT.into())) {
+        let first_prompt = self.commander_restart_prompt(&session.deployment, COMMANDER_ENDED_WHY);
+        let restart_entry = match self.start_session(&session.deployment, COMMANDER, None, LEGION, Some(first_prompt)) {
             Ok(_) => entry(EntryKind::Note, None, None, "the commander ended by itself; Legion started it again".into()),
             Err(error) => entry(EntryKind::Note, Some(HUMAN), None, format!("the commander ended by itself, and starting it again failed: {error}")),
         };
         self.post_legion_entry(&session.deployment, restart_entry);
     }
 
+    /// The first prompt of a commander started again: `why`, then its newest
+    /// handoff note from the deployment log.
+    pub fn commander_restart_prompt(&self, deployment_key: &str, why: &str) -> String {
+        let entries = {
+            let state = self.state.lock().unwrap();
+            let Ok((folder_index, deployment)) = state.find_deployment(deployment_key) else { return commander_restart_prompt(why, None) };
+            let filter = LogFilter { position: Some(COMMANDER.into()), kinds: Some(vec![EntryKind::Note]), ..Default::default() };
+            state.folders[folder_index].store.entries(&deployment.id, &filter).unwrap_or_default()
+        };
+        commander_restart_prompt(why, newest_commander_handoff(&entries))
+    }
+
     /// Starts a position again, under the same name, after it handed over a full conversation.
     fn start_fresh(self: &Arc<Self>, session: &Session) {
         let mission = if session.position == COMMANDER { None } else { session.mission };
+        let first_prompt = match session.position == COMMANDER {
+            true => self.commander_restart_prompt(&session.deployment, COMMANDER_FULL_WHY),
+            false => fresh_start_prompt(mission),
+        };
         let request = StartRequest {
             operator: operator_of_position(&session.position),
             mission,
             part: session.part,
             position: Some(&session.position),
             starter: LEGION,
-            first_prompt: Some(fresh_start_prompt(mission)),
+            first_prompt: Some(first_prompt),
         };
         let fresh_entry = match self.start_session_on(&session.deployment, request) {
             Ok(_) => entry(EntryKind::Note, None, session.mission, format!("{}'s conversation was full; Legion started it again fresh", session.position)),

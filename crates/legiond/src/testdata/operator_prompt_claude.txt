@@ -21,9 +21,9 @@ Legion's tools, which already know your deployment and position:
 - mcp__legion__missions: List the deployment's missions and where each stands.
 - mcp__legion__mission_read: Read a mission.
 - mcp__legion__sessions: List who's running in the deployment, and what each is doing.
-- mcp__legion__log: Read the deployment log, or part of it.
+- mcp__legion__log: Read the deployment log, or part of it: the newest 200 entries that match, oldest first, unless limit says otherwise. Narrow it with mission, position, kinds and since rather than reading the whole log.
 - mcp__legion__callouts: Read every callout the team has made in this folder, oldest first.
-- mcp__legion__callout: Call out a one-line heads-up for everyone working here, like a kitchen calling "behind": a gotcha, a slow or flaky command, a file not to touch. Legion records it in the folder's callouts and tells everyone running.
+- mcp__legion__callout: Call out a one-line heads-up for everyone working here, like a kitchen calling "behind": a gotcha, a slow or flaky command, a file not to touch. Legion records it in the folder's callouts and tells everyone running. One line, at most 200 characters.
 - mcp__legion__toolbox: List the team's shared tools, or read one tool's text by its file name.
 - mcp__legion__send: Message another position in the deployment (commander, planner, builder-2 …).
 - mcp__legion__note: Add a note to the deployment log.

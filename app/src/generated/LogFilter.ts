@@ -13,4 +13,8 @@ since_ms: number | null,
 /**
  * Questions and decisions that have no answer yet, only.
  */
-open_questions: boolean, };
+open_questions: boolean, 
+/**
+ * Only the newest this many of the entries that match.
+ */
+limit: number | null, };

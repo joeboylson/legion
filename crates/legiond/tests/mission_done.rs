@@ -38,7 +38,7 @@ async fn mission_with_a_commit(name: &str) -> (ThrowawayLegion, String) {
 }
 
 async fn status_of(legion: &mut ThrowawayLegion, deployment: &str) -> MissionStatus {
-    let Reply::Mission { mission, .. } = legion.send(Command::MissionRead { deployment: deployment.into(), mission: 1 }).await else { panic!("no mission") };
+    let Reply::Mission { mission, .. } = legion.send(Command::MissionRead { deployment: deployment.into(), mission: Some(1) }).await else { panic!("no mission") };
     mission.status
 }
 

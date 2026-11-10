@@ -29,7 +29,7 @@ function MissionContent({ mission, changeCount }: { mission: Mission; changeCoun
 
   // Read again on every change, so its way grows as it moves.
   useEffect(() => {
-    const filter = { mission: mission.number, position: null, kinds: null, since_ms: null, open_questions: false }
+    const filter = { mission: mission.number, position: null, kinds: null, since_ms: null, open_questions: false, limit: null }
     askFor('entries', { type: 'log', deployment: mission.deployment, filter })
       .then(reply => setPath(missionPath(reply.entries)))
       .catch(() => setPath([]))

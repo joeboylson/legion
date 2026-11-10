@@ -63,7 +63,9 @@ slow or flaky command, a file not to touch. Anyone calls one out with the
 `callout` tool (or `legion callout <text>`), at most 200 characters, one
 line. Legion adds it to `.legion/callouts.md` with the date and who said it,
 commits that file (unless git ignores `.legion/`, in which case it only writes it), and tells everyone running as a heads-up that wants no
-reply (a shared tool is announced the same way). Every session's instructions
+reply (a shared tool is announced the same way). A heads-up doesn't start a
+turn in a Claude Code session: it waits for the session's next real prompt (a
+message, a handoff, an answer) and goes in front of it. Every session's instructions
 list the newest 20. `callouts` (the tool, or `legion callouts`) reads them
 all.
 
@@ -80,7 +82,12 @@ Kept in git, so everyone working on the folder shares it.
   `permissionMode` for every session; `clearAt` (see below); `strategist`
   (below); `commanderModel`, the Claude model the commander runs on (such
   as `sonnet`; Claude Code's default when left out); `models`, named models
-  (see "Operators on other models" below).
+  (see "Operators on other models" below); `mcpServers`, the MCP servers
+  Claude sessions keep beside Legion's, by name (such as `["opie", "demi"]`).
+  Sessions start with `--strict-mcp-config`, so claude.ai's connectors (Drive,
+  Gmail, Figma …) and plugins' servers stay out. Left out, `mcpServers` keeps
+  every server added on this machine (`claude mcp add`, user or this folder's
+  local scope); a folder's `.mcp.json` servers come along only when named.
 - `operators/<name>/definition.md`: the operator's job, in plain words.
 - `operators/<name>/operator.json` (all optional): `model` (a Claude
   model, or the name of one of the folder's `models`),
@@ -305,6 +312,12 @@ it's done and tells the commander once every part is in.
 - **Everyone, the strategist too:** `missions`, `mission_read`, `sessions`,
   `log`, `toolbox` (list the shared tools, or read one), `callouts`,
   `callout`.
+  `log` returns the newest 200 matching entries unless given a `limit`, and
+  takes `mission`, `position`, `kinds` (comma-separated) and `since` (`30m`,
+  `2h`, `1d`). A report or message tool takes its text under any of
+  `message`, `text`, `note`, `summary`, `reason`, `why`, `decision` or
+  `question`; `handoff` takes `to` for `next`; `mission_read`, `handoff`,
+  `done` and `blocked` with no `mission` mean the one the session holds.
 - **The commander and operators:** `send`, `note`, `ask` (the human),
   `flag_decision`, `share_tool`, `suggest` (a mission, to the human).
 
@@ -334,7 +347,9 @@ tool's first comment line.
 
 - **Hands over a full conversation.** Past `clearAt` (default 30%, 60% on OpenCode, or
   `false` for never), a session is asked for a "Handoff:" note, then started
-  again fresh, reading it. Claude Code's own summary is set 10 points later
+  again fresh, reading it. A commander started again, after a handover, after
+  ending by itself or after legiond restarts, gets its newest "Handoff:" note
+  in its first prompt. Claude Code's own summary is set 10 points later
   as a backstop. An OpenCode session hands over the same way: Legion reads
   how full it is from its server (its newest step's tokens over the model's
   context size), and OpenCode compacts it by itself as the backstop. An

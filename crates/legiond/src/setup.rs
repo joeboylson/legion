@@ -136,6 +136,11 @@ pub struct Settings {
     /// Models operators can pick by name, each with the harness that runs it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, ModelEntry>,
+    /// The MCP servers Claude sessions keep beside Legion's, by name, such
+    /// as `["opie", "demi"]`. Left out: every server added on this machine
+    /// (`claude mcp add`); claude.ai's connectors and plugins' servers stay out either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_servers: Option<Vec<String>>,
 }
 
 /// `"spark-fast": { "harness": "opencode", "address": "http://spark:8002/v1", "model": "qwen3.6-35b-a3b" }` in legion.json's `models`.

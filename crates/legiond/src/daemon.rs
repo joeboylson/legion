@@ -18,7 +18,7 @@ use crate::{
     activity_entries::entry_for_activity_change,
     unreported_turns::{is_announcements_only, next_turn_is_announcements_only, unreported_turn_action, UnreportedTurn},
     constants::{EVENT_BUFFER_SIZE, KNOWN_ADDON_VERSIONS, RESTARTED_FRESH_REASON},
-    entry_routing::delivery_text,
+    entry_routing::{delivery_text, entries_to_hand},
     folder_state::{read_folder_registry, FolderState},
     machine_settings::{read_machine_settings, MachineSettings},
     request_replays::RequestReplays,
@@ -300,7 +300,8 @@ impl Daemon {
     /// that no session has had yet. None when legiond doesn't know the session.
     pub fn take_deliveries(&self, session_id: &str) -> Result<Option<Vec<String>>, String> {
         let mut state = self.state.lock().unwrap();
-        let Some(entries) = pending_entries(&state, session_id)? else { return Ok(None) };
+        let Some(waiting) = pending_entries(&state, session_id)? else { return Ok(None) };
+        let entries = entries_to_hand(waiting);
         let deployment = state.sessions[session_id].deployment.clone();
         mark_handed(&mut state, &deployment, session_id, &entries)?;
         Ok(Some(entries.iter().map(delivery_text).collect()))
@@ -349,7 +350,13 @@ impl Daemon {
             Command::DeploymentRepipe { deployment, pipeline } => self.repipe_deployment(&deployment, &pipeline),
             Command::MissionAdd { deployment, title, body } => self.add_mission(&deployment, &title, &body),
             Command::MissionList { deployment } => self.list_missions(&deployment),
-            Command::MissionRead { deployment, mission } => self.read_mission(&deployment, mission),
+            Command::MissionRead { deployment, mission } => {
+                let number = match mission {
+                    Some(number) => number,
+                    None => self.held_mission(&deployment, &author).ok_or("mission is missing, and this session holds no mission to read")?,
+                };
+                self.read_mission(&deployment, number)
+            }
             Command::MissionFinish { deployment, mission } => self.finish_mission(&deployment, mission),
             Command::MissionMarkDone { deployment, mission, why } => self.mark_mission_done(&deployment, &author, mission, &why),
             Command::SessionStart { deployment, operator, mission, part } => {

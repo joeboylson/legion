@@ -3,6 +3,7 @@ arg: --plugin-dir
 arg: <addon>
 arg: --settings
 arg: {"syncClaudeAiSkills": false, "spinnerTipsEnabled": false, "promptSuggestionEnabled": false}
+arg: --strict-mcp-config
 arg: --mcp-config
 arg: {"mcpServers":{"legion":{"args":["mcp"],"command":"<bin>/legion","env":{"LEGION_DEPLOYMENT":"<deployment>","LEGION_POSITION":"echoer","LEGION_SOCKET":"<home>/.local/share/legion/legiond.sock"}}}}
 arg: --append-system-prompt-file
@@ -12,6 +13,7 @@ arg: mcp__legion
 arg: --
 arg: Start on mission 1.
 env: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40
+env: ENABLE_CLAUDEAI_MCP_SERVERS=false
 env: FAKE_HARNESS_OUT=<home>/out
 env: HINDSIGHT_NO_CAPTURE=1
 env: HOME=<home>
