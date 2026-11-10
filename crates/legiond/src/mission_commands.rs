@@ -91,6 +91,13 @@ impl Daemon {
         Ok(Reply::Missions { missions: state.folders[folder_index].store.missions(&deployment.id)? })
     }
 
+    /// The mission the position's session in the deployment holds, if it holds one.
+    pub fn held_mission(&self, deployment_key: &str, position: &str) -> Option<u32> {
+        let state = self.state.lock().unwrap();
+        let (_, deployment) = state.find_deployment(deployment_key).ok()?;
+        state.sessions.values().find(|session| session.deployment == deployment.id && session.position == position).and_then(|session| session.mission)
+    }
+
     pub fn read_mission(&self, deployment_key: &str, number: u32) -> Result<Reply, String> {
         let (mission, body) = {
             let state = self.state.lock().unwrap();

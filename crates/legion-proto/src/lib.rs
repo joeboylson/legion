@@ -179,7 +179,12 @@ pub enum Command {
     DeploymentRepipe { deployment: String, pipeline: String },
     MissionAdd { deployment: String, title: String, body: String },
     MissionList { deployment: String },
-    MissionRead { deployment: String, mission: u32 },
+    /// No mission: the one the calling session holds.
+    MissionRead {
+        deployment: String,
+        #[serde(default)]
+        mission: Option<u32>,
+    },
     /// Moves the base branch up to a done mission's branch, replaying it
     /// and running the folder's check first if the base has moved on.
     MissionFinish { deployment: String, mission: u32 },

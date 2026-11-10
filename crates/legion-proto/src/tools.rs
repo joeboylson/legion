@@ -58,11 +58,21 @@ const fn optional(name: &'static str, kind: ArgumentKind, description: &'static 
 use ArgumentKind::{Number, Text};
 
 const MISSION: ToolArgument = required("mission", Number, "The mission's number.");
+/// A mission Legion fills in when the caller's session holds one.
+const HELD_MISSION: ToolArgument = optional("mission", Number, "The mission's number. Leave it out for the mission your session holds.");
+
+/// The longest callout Legion takes, in characters.
+pub const CALLOUT_MAX_LENGTH: usize = 200;
+
+/// Every name a tool's main text may come under. Models often send the
+/// body of a report or message as `message` or `summary` whatever the tool
+/// calls it, so each text tool takes any of these.
+pub const BODY_NAMES: &[&str] = &["text", "message", "note", "summary", "reason", "why", "decision", "question"];
 const ABOUT_MISSION: ToolArgument = optional("mission", Number, "The mission it's about, if any.");
 
 pub const TOOLS: &[Tool] = &[
     Tool { name: "missions", description: "List the deployment's missions and where each stands.", audience: READERS, arguments: &[] },
-    Tool { name: "mission_read", description: "Read a mission.", audience: READERS, arguments: &[MISSION] },
+    Tool { name: "mission_read", description: "Read a mission.", audience: READERS, arguments: &[HELD_MISSION] },
     Tool { name: "sessions", description: "List who's running in the deployment, and what each is doing.", audience: READERS, arguments: &[] },
     Tool {
         name: "log",
@@ -81,9 +91,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "callout",
-        description: "Call out a one-line heads-up for everyone working here, like a kitchen calling \"behind\": a gotcha, a slow or flaky command, a file not to touch. Legion records it in the folder's callouts and tells everyone running.",
+        description: "Call out a one-line heads-up for everyone working here, like a kitchen calling \"behind\": a gotcha, a slow or flaky command, a file not to touch. Legion records it in the folder's callouts and tells everyone running. One line, at most 200 characters.",
         audience: READERS,
-        arguments: &[required("text", Text, "The heads-up, in one short line.")],
+        arguments: &[required("text", Text, "The heads-up, in one line of at most 200 characters.")],
     },
     Tool {
         name: "toolbox",
@@ -126,7 +136,7 @@ pub const TOOLS: &[Tool] = &[
         name: "handoff",
         description: "Your step is done: hand the mission to whoever the pipeline table names next. Tells the commander.",
         audience: OPERATORS_ONLY,
-        arguments: &[MISSION, required("next", Text, "The operator for the next step, or several, comma-separated, when the table names a list."), required("note", Text, "What you did.")],
+        arguments: &[HELD_MISSION, required("next", Text, "The operator for the next step, or several, comma-separated, when the table names a list."), required("note", Text, "What you did.")],
     },
     Tool {
         name: "part_done",
@@ -138,13 +148,13 @@ pub const TOOLS: &[Tool] = &[
         name: "done",
         description: "The mission has reached the end of the pipeline. Tells the commander.",
         audience: OPERATORS_ONLY,
-        arguments: &[MISSION, required("summary", Text, "What happened, and anything left open.")],
+        arguments: &[HELD_MISSION, required("summary", Text, "What happened, and anything left open.")],
     },
     Tool {
         name: "blocked",
         description: "The mission can't go on. Tells the commander.",
         audience: OPERATORS_ONLY,
-        arguments: &[MISSION, required("reason", Text, "What's blocking it, and what would unblock it.")],
+        arguments: &[HELD_MISSION, required("reason", Text, "What's blocking it, and what would unblock it.")],
     },
     Tool {
         name: "start",
@@ -271,6 +281,16 @@ fn text_argument(arguments: &Value, name: &str) -> Result<String, String> {
     arguments.get(name).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{name} is missing"))
 }
 
+/// A tool's main text: under its own name if given, else under the first of
+/// [`BODY_NAMES`] the call has.
+fn body_argument(arguments: &Value, name: &str) -> Result<String, String> {
+    std::iter::once(name)
+        .chain(BODY_NAMES.iter().copied())
+        .find_map(|candidate| arguments.get(candidate).and_then(Value::as_str))
+        .map(str::to_string)
+        .ok_or_else(|| format!("{name} is missing (any of {} is taken for it)", BODY_NAMES.join(", ")))
+}
+
 /// A text argument holding one item per line, blank lines left out.
 fn lines_argument(arguments: &Value, name: &str) -> Result<Vec<String>, String> {
     let items: Vec<String> = text_argument(arguments, name)?.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect();
@@ -314,7 +334,8 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
     let deployment = deployment.to_string();
     let command = match name {
         "missions" => Command::MissionList { deployment },
-        "mission_read" => Command::MissionRead { deployment, mission: required_mission(arguments)? },
+        // No mission: legiond reads the one the caller's session holds.
+        "mission_read" => Command::MissionRead { deployment, mission: mission_number(arguments, "mission")? },
         "sessions" => Command::SessionList { deployment: Some(deployment) },
         "log" => {
             let filter = LogFilter {
@@ -324,16 +345,18 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
             };
             Command::Log { deployment, filter }
         }
-        "send" => post(&deployment, EntryKind::Message, None, Some(text_argument(arguments, "to")?), text_argument(arguments, "text")?),
-        "note" => post(&deployment, EntryKind::Note, mission_number(arguments, "mission")?, None, text_argument(arguments, "text")?),
-        "ask" => post(&deployment, EntryKind::Question, mission_number(arguments, "mission")?, None, text_argument(arguments, "question")?),
-        "flag_decision" => post(&deployment, EntryKind::Decision, mission_number(arguments, "mission")?, None, text_argument(arguments, "decision")?),
+        "send" => post(&deployment, EntryKind::Message, None, Some(text_argument(arguments, "to")?), body_argument(arguments, "text")?),
+        "note" => post(&deployment, EntryKind::Note, mission_number(arguments, "mission")?, None, body_argument(arguments, "text")?),
+        "ask" => post(&deployment, EntryKind::Question, mission_number(arguments, "mission")?, None, body_argument(arguments, "question")?),
+        "flag_decision" => post(&deployment, EntryKind::Decision, mission_number(arguments, "mission")?, None, body_argument(arguments, "decision")?),
         "share_tool" => Command::ToolShare { deployment, file: text_argument(arguments, "file")?, summary: text_argument(arguments, "summary")? },
-        "suggest" => post(&deployment, EntryKind::Suggestion, None, None, text_argument(arguments, "text")?),
+        "suggest" => post(&deployment, EntryKind::Suggestion, None, None, body_argument(arguments, "text")?),
         // A report with no mission goes on without one: legiond fills in the
         // mission the caller's session holds.
         "handoff" => {
-            let (next, note) = (text_argument(arguments, "next")?, text_argument(arguments, "note")?);
+            // Models often name the next operator `to`, as in send.
+            let next = text_argument(arguments, "next").or_else(|_| text_argument(arguments, "to")).map_err(|_| "next is missing (to is taken for it)".to_string())?;
+            let note = body_argument(arguments, "note")?;
             let mission = mission_number(arguments, "mission")?;
             // The table ends at done, so a handoff there is the done tool.
             if next.trim().eq_ignore_ascii_case(PIPELINE_END) {
@@ -341,8 +364,8 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
             }
             post(&deployment, EntryKind::Handoff, mission, None, format!("→ {next}: {note}"))
         }
-        "done" => post(&deployment, EntryKind::Done, mission_number(arguments, "mission")?, None, text_argument(arguments, "summary")?),
-        "blocked" => post(&deployment, EntryKind::Blocked, mission_number(arguments, "mission")?, None, text_argument(arguments, "reason")?),
+        "done" => post(&deployment, EntryKind::Done, mission_number(arguments, "mission")?, None, body_argument(arguments, "summary")?),
+        "blocked" => post(&deployment, EntryKind::Blocked, mission_number(arguments, "mission")?, None, body_argument(arguments, "reason")?),
         "start" => Command::SessionStart {
             deployment,
             operator: text_argument(arguments, "operator")?,
@@ -354,21 +377,21 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
             deployment,
             mission: required_mission(arguments)?,
             part: mission_number(arguments, "part")?.ok_or("part is missing")?,
-            note: text_argument(arguments, "note")?,
+            note: body_argument(arguments, "note")?,
         },
         "stop" => Command::SessionStop { deployment, position: text_argument(arguments, "position")? },
         "screen" => Command::Screen { deployment, position: text_argument(arguments, "position")? },
         "finish" => Command::MissionFinish { deployment, mission: required_mission(arguments)? },
-        "mark_done" => Command::MissionMarkDone { deployment, mission: required_mission(arguments)?, why: text_argument(arguments, "why")? },
-        "pause" => post(&deployment, EntryKind::Paused, Some(required_mission(arguments)?), None, text_argument(arguments, "why")?),
-        "resume" => post(&deployment, EntryKind::Resumed, Some(required_mission(arguments)?), None, text_argument(arguments, "note")?),
+        "mark_done" => Command::MissionMarkDone { deployment, mission: required_mission(arguments)?, why: body_argument(arguments, "why")? },
+        "pause" => post(&deployment, EntryKind::Paused, Some(required_mission(arguments)?), None, body_argument(arguments, "why")?),
+        "resume" => post(&deployment, EntryKind::Resumed, Some(required_mission(arguments)?), None, body_argument(arguments, "note")?),
         "answer" => {
             let question = i64::try_from(number_argument(arguments, "question_entry")?).map_err(|_| "question_entry is too large")?;
-            let entry = NewEntry { kind: EntryKind::Answer, mission: None, to: None, text: text_argument(arguments, "text")?, answers: Some(question) };
+            let entry = NewEntry { kind: EntryKind::Answer, mission: None, to: None, text: body_argument(arguments, "text")?, answers: Some(question) };
             Command::Post { deployment, entry }
         }
-        "postmortem" => post(&deployment, EntryKind::Postmortem, mission_number(arguments, "mission")?, None, text_argument(arguments, "text")?),
-        "callout" => Command::Callout { deployment, text: text_argument(arguments, "text")? },
+        "postmortem" => post(&deployment, EntryKind::Postmortem, mission_number(arguments, "mission")?, None, body_argument(arguments, "text")?),
+        "callout" => Command::Callout { deployment, text: body_argument(arguments, "text")? },
         "callouts" => Command::CalloutList { deployment },
         "toolbox" => Command::ToolboxRead { deployment, tool: arguments.get("tool").and_then(Value::as_str).map(str::to_string) },
         "suggest_speedup" => {
@@ -376,8 +399,8 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
             post(&deployment, EntryKind::Message, mission_number(arguments, "mission")?, Some(COMMANDER.into()), text)
         }
         "channel_deployments" => Command::ChannelDeployments { deployment },
-        "channel_describe" => Command::ChannelDescribe { deployment, text: text_argument(arguments, "text")? },
-        "channel_send" => Command::ChannelSend { deployment, to: text_argument(arguments, "to")?, text: text_argument(arguments, "text")? },
+        "channel_describe" => Command::ChannelDescribe { deployment, text: body_argument(arguments, "text")? },
+        "channel_send" => Command::ChannelSend { deployment, to: text_argument(arguments, "to")?, text: body_argument(arguments, "text")? },
         unknown => return Err(format!("no tool {unknown:?}")),
     };
     Ok(command)
@@ -499,8 +522,58 @@ mod tests {
     fn schemas_list_required_arguments() {
         let handoff = TOOLS.iter().find(|tool| tool.name == "handoff").unwrap();
         let schema = input_schema(handoff);
-        assert_eq!(schema["required"], json!(["mission", "next", "note"]));
+        assert_eq!(schema["required"], json!(["next", "note"]));
         assert_eq!(schema["properties"]["mission"]["type"], "integer");
+        let split = TOOLS.iter().find(|tool| tool.name == "split").unwrap();
+        assert_eq!(input_schema(split)["required"], json!(["mission", "parts"]));
+    }
+
+    fn posted(tool: &str, arguments: Value) -> NewEntry {
+        match command_for_tool_call(tool, &arguments, "deployment", "builder") {
+            Ok(Command::Post { entry, .. }) => entry,
+            other => panic!("{tool}: expected a post, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_argument_names_models_send_are_taken() {
+        let handoff = posted("handoff", json!({ "mission": 4, "next": "reviewer", "summary": "built it" }));
+        assert_eq!((handoff.kind, handoff.text.as_str()), (EntryKind::Handoff, "→ reviewer: built it"));
+        let handoff_to = posted("handoff", json!({ "to": "reviewer", "summary": "built it" }));
+        assert_eq!((handoff_to.mission, handoff_to.text.as_str()), (None, "→ reviewer: built it"));
+        let message = posted("send", json!({ "to": "commander", "message": "ready" }));
+        assert_eq!((message.to.as_deref(), message.text.as_str()), (Some("commander"), "ready"));
+        assert_eq!(posted("done", json!({ "note": "all clean" })).text, "all clean");
+        assert_eq!(posted("blocked", json!({ "why": "no key" })).text, "no key");
+        assert_eq!(posted("ask", json!({ "text": "which one?" })).text, "which one?");
+    }
+
+    #[test]
+    fn a_tools_own_name_wins_over_the_others() {
+        assert_eq!(posted("note", json!({ "text": "own", "message": "other" })).text, "own");
+    }
+
+    #[test]
+    fn a_missing_body_names_every_name_taken() {
+        let problem = command_for_tool_call("send", &json!({ "to": "commander" }), "deployment", "builder").unwrap_err();
+        assert!(problem.starts_with("text is missing") && problem.contains("message") && problem.contains("summary"), "{problem}");
+        let problem = command_for_tool_call("handoff", &json!({ "note": "n" }), "deployment", "builder").unwrap_err();
+        assert!(problem.starts_with("next is missing"), "{problem}");
+    }
+
+    #[test]
+    fn reading_a_mission_without_its_number_is_left_for_legiond() {
+        let call = command_for_tool_call("mission_read", &json!({}), "deployment", "builder").unwrap();
+        assert!(matches!(call, Command::MissionRead { mission: None, .. }));
+        let call = command_for_tool_call("mission_read", &json!({ "mission": 5 }), "deployment", "builder").unwrap();
+        assert!(matches!(call, Command::MissionRead { mission: Some(5), .. }));
+    }
+
+    #[test]
+    fn the_callout_tool_says_its_limit() {
+        let callout = TOOLS.iter().find(|tool| tool.name == "callout").unwrap();
+        let limit = format!("at most {CALLOUT_MAX_LENGTH} characters");
+        assert!(callout.description.contains(&limit) && callout.arguments[0].description.contains(&limit));
     }
 
     #[test]

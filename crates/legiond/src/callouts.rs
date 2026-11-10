@@ -16,8 +16,9 @@ use crate::{
 };
 
 pub const CALLOUTS_FILE_NAME: &str = "callouts.md";
-/// Long enough for a gotcha and its fix; a callout isn't a document.
-pub const CALLOUT_MAX_LENGTH: usize = 200;
+/// Long enough for a gotcha and its fix; a callout isn't a document. The
+/// callout tool's description says it too.
+pub use legion_proto::tools::CALLOUT_MAX_LENGTH;
 /// The newest this many go in each session's instructions.
 pub const CALLOUTS_SHOWN: usize = 20;
 /// A template session's instructions list this many; the file has the rest.
@@ -38,8 +39,9 @@ pub fn checked_callout(text: &str) -> Result<String, String> {
     if callout.contains('\n') {
         return Err("a callout is one line; put anything longer in a tool or a doc".into());
     }
-    if callout.chars().count() > CALLOUT_MAX_LENGTH {
-        return Err(format!("a callout is at most {CALLOUT_MAX_LENGTH} characters; say it shorter"));
+    let length = callout.chars().count();
+    if length > CALLOUT_MAX_LENGTH {
+        return Err(format!("a callout is at most {CALLOUT_MAX_LENGTH} characters and this one is {length}; say it shorter"));
     }
     Ok(callout.to_string())
 }
@@ -164,7 +166,8 @@ mod tests {
         assert_eq!(checked_callout("  dev server takes 20s to start \n"), Ok("dev server takes 20s to start".into()));
         assert!(checked_callout("   ").is_err());
         assert!(checked_callout("one\ntwo").unwrap_err().contains("one line"));
-        assert!(checked_callout(&"x".repeat(CALLOUT_MAX_LENGTH + 1)).unwrap_err().contains("at most"));
+        let too_long = checked_callout(&"x".repeat(CALLOUT_MAX_LENGTH + 1)).unwrap_err();
+        assert!(too_long.contains(&format!("at most {CALLOUT_MAX_LENGTH} characters and this one is {}", CALLOUT_MAX_LENGTH + 1)), "{too_long}");
         assert!(checked_callout(&"x".repeat(CALLOUT_MAX_LENGTH)).is_ok());
     }
 

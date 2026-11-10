@@ -348,7 +348,13 @@ impl Daemon {
             Command::DeploymentRepipe { deployment, pipeline } => self.repipe_deployment(&deployment, &pipeline),
             Command::MissionAdd { deployment, title, body } => self.add_mission(&deployment, &title, &body),
             Command::MissionList { deployment } => self.list_missions(&deployment),
-            Command::MissionRead { deployment, mission } => self.read_mission(&deployment, mission),
+            Command::MissionRead { deployment, mission } => {
+                let number = match mission {
+                    Some(number) => number,
+                    None => self.held_mission(&deployment, &author).ok_or("mission is missing, and this session holds no mission to read")?,
+                };
+                self.read_mission(&deployment, number)
+            }
             Command::MissionFinish { deployment, mission } => self.finish_mission(&deployment, mission),
             Command::MissionMarkDone { deployment, mission, why } => self.mark_mission_done(&deployment, &author, mission, &why),
             Command::SessionStart { deployment, operator, mission, part } => {

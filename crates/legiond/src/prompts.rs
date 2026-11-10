@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn a_command_template_is_still_told_each_command() {
         let prompt = crowded_template_operator(&ToolNaming::Command);
-        assert!(prompt.contains("- legion handoff <mission> <next> <note>: Your step is done"));
+        assert!(prompt.contains("- legion handoff <next> <note> [--mission <mission>]: Your step is done"));
         assert!(prompt.contains("Read the whole of it in"));
     }
 
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn commands_list_their_arguments_in_order() {
         let operator = fixed_operator(&ToolNaming::Command);
-        assert!(operator.contains("- legion handoff <mission> <next> <note>: Your step is done"));
+        assert!(operator.contains("- legion handoff <next> <note> [--mission <mission>]: Your step is done"));
         assert!(operator.contains("- legion flag-decision <decision> [--mission <mission>]: "));
         assert!(operator.contains("- legion log [--mission <mission>] [--position <position>]: "));
         assert!(operator.contains("- legion missions: "));
