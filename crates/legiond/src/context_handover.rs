@@ -4,7 +4,7 @@
 //! conversation, which reads the note. A note the session writes itself keeps
 //! what matters; Claude Code's own summary is a guess at that.
 
-use legion_proto::COMMANDER;
+use legion_proto::{Entry, EntryKind, COMMANDER};
 
 use crate::constants::{AUTOCOMPACT_PERCENT_CAP, AUTOCOMPACT_POINTS_PAST_CLEAR_AT};
 
@@ -78,7 +78,38 @@ pub fn wrap_up_request(position: &str, mission: Option<u32>, percent: u8, clear_
     )
 }
 
-/// The first prompt of the fresh session.
+/// How a handoff note starts; the note request asks for it.
+const HANDOFF_NOTE_START: &str = "Handoff:";
+/// A first prompt goes on the command line, so a runaway note is cut here.
+const HANDOFF_NOTE_MAX_CHARS: usize = 20_000;
+
+/// Why a commander is being started again, as its first prompt opens.
+pub const COMMANDER_FULL_WHY: &str = "Legion started you with a fresh conversation because the last one was full.";
+
+/// The commander's newest 'Handoff:' note in a deployment's log, oldest first.
+pub fn newest_commander_handoff(entries: &[Entry]) -> Option<&Entry> {
+    entries
+        .iter()
+        .rev()
+        .find(|entry| entry.from == COMMANDER && entry.kind == EntryKind::Note && entry.text.trim_start().starts_with(HANDOFF_NOTE_START))
+}
+
+/// What a commander started again is told first: why, and its newest
+/// 'Handoff:' note, so it needn't read the whole deployment log to find it.
+pub fn commander_restart_prompt(why: &str, handoff_note: Option<&Entry>) -> String {
+    let narrow = "For anything newer, read only part of the log: the log tool takes kinds, since and limit.";
+    match handoff_note {
+        Some(note) => {
+            let text = note.text.trim();
+            let shown: String = text.chars().take(HANDOFF_NOTE_MAX_CHARS).collect();
+            let cut = if shown.len() < text.len() { format!("\n\n(cut at {HANDOFF_NOTE_MAX_CHARS} characters; the rest is in log entry #{})", note.id) } else { String::new() };
+            format!("{why} Your last handoff note (log entry #{}):\n\n{shown}{cut}\n\nCarry on from it. Check the missions with the missions tool. {narrow}", note.id)
+        }
+        None => format!("{why} Check the missions with the missions tool, and carry on from there. {narrow}"),
+    }
+}
+
+/// The first prompt of a fresh operator session.
 pub fn fresh_start_prompt(mission: Option<u32>) -> String {
     let source = match mission {
         Some(number) => format!("mission {number}'s log entries (the log tool, mission {number})"),
@@ -120,6 +151,35 @@ mod tests {
     fn claude_summarizes_ten_points_past_clear_at_at_most_95() {
         assert_eq!(autocompact_percent(30), 40);
         assert_eq!(autocompact_percent(90), 95);
+    }
+
+    fn note(id: i64, from: &str, text: &str) -> Entry {
+        Entry { id, deployment: "r".into(), at_ms: 0, mission: None, from: from.into(), to: None, kind: EntryKind::Note, text: text.into(), answers: None }
+    }
+
+    #[test]
+    fn a_restarted_commander_is_handed_its_newest_handoff_note() {
+        let log = [
+            note(1, COMMANDER, "Handoff: old"),
+            note(2, "builder", "Handoff: not the commander's"),
+            note(3, COMMANDER, "  Handoff: mission 4 waits on review"),
+            note(4, COMMANDER, "finished mission 3"),
+        ];
+        let newest = newest_commander_handoff(&log).unwrap();
+        assert_eq!(newest.id, 3);
+        let prompt = commander_restart_prompt(COMMANDER_FULL_WHY, Some(newest));
+        assert!(prompt.starts_with(COMMANDER_FULL_WHY));
+        assert!(prompt.contains("(log entry #3):\n\nHandoff: mission 4 waits on review\n\nCarry on from it."), "{prompt}");
+        assert!(prompt.contains("kinds, since and limit") && !prompt.contains("deployment log (the log tool)"));
+        assert!(newest_commander_handoff(&log[..0]).is_none());
+        assert!(!commander_restart_prompt("Restarted.", None).contains("handoff note"));
+    }
+
+    #[test]
+    fn a_runaway_handoff_note_is_cut() {
+        let long = note(9, COMMANDER, &format!("Handoff: {}", "x".repeat(HANDOFF_NOTE_MAX_CHARS * 2)));
+        let prompt = commander_restart_prompt("Restarted.", Some(&long));
+        assert!(prompt.len() < HANDOFF_NOTE_MAX_CHARS + 1000 && prompt.contains("the rest is in log entry #9"));
     }
 
     #[test]

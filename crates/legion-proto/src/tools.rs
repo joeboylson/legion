@@ -4,7 +4,7 @@
 //! command against the caller's role; the lists here only keep each session
 //! from seeing tools it can't use.
 
-use crate::{role_of_position, Command, EntryKind, LogFilter, NewEntry, Role, COMMANDER, NAME, PIPELINE_END};
+use crate::{role_of_position, time_span::parse_time_span_ms, Command, EntryKind, LogFilter, NewEntry, Role, COMMANDER, NAME, PIPELINE_END};
 use serde_json::{json, Map, Value};
 
 /// Who gets a tool, by role.
@@ -61,6 +61,10 @@ const MISSION: ToolArgument = required("mission", Number, "The mission's number.
 /// A mission Legion fills in when the caller's session holds one.
 const HELD_MISSION: ToolArgument = optional("mission", Number, "The mission's number. Leave it out for the mission your session holds.");
 
+/// How many entries the log tool returns when the call gives no limit: a
+/// whole deployment log runs to millions of characters.
+pub const LOG_TOOL_LIMIT: u32 = 200;
+
 /// The longest callout Legion takes, in characters.
 pub const CALLOUT_MAX_LENGTH: usize = 200;
 
@@ -76,11 +80,14 @@ pub const TOOLS: &[Tool] = &[
     Tool { name: "sessions", description: "List who's running in the deployment, and what each is doing.", audience: READERS, arguments: &[] },
     Tool {
         name: "log",
-        description: "Read the deployment log, or part of it.",
+        description: "Read the deployment log, or part of it: the newest 200 entries that match, oldest first, unless limit says otherwise. Narrow it with mission, position, kinds and since rather than reading the whole log.",
         audience: READERS,
         arguments: &[
             optional("mission", Number, "Only this mission's entries."),
             optional("position", Text, "Only entries from or to this position."),
+            optional("kinds", Text, "Only these kinds of entry, comma-separated, such as handoff,done,blocked,note,message,question,answer."),
+            optional("since", Text, "Only entries this recent: 30m, 2h or 1d."),
+            optional("limit", Number, "At most this many entries, the newest (default 200)."),
         ],
     },
     Tool {
@@ -321,6 +328,34 @@ fn required_mission(arguments: &Value) -> Result<u32, String> {
     mission_number(arguments, "mission")?.ok_or_else(|| "mission is missing".to_string())
 }
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+/// `kinds` as a list, comma- or space-separated; None when not given.
+fn kinds_argument(arguments: &Value) -> Result<Option<Vec<EntryKind>>, String> {
+    let Some(text) = arguments.get("kinds").and_then(Value::as_str) else { return Ok(None) };
+    let kinds = text
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|kind| !kind.is_empty())
+        .map(|kind| EntryKind::parse(&kind.to_ascii_lowercase()).ok_or_else(|| format!("kinds: no entry kind {kind:?}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((!kinds.is_empty()).then_some(kinds))
+}
+
+/// `since` as milliseconds since 1970, from a span back from `now_ms`.
+fn since_argument(arguments: &Value, now_ms: i64) -> Result<Option<i64>, String> {
+    let Some(span) = arguments.get("since").and_then(Value::as_str) else { return Ok(None) };
+    parse_time_span_ms(span.trim()).map(|span_ms| Some(now_ms - span_ms)).map_err(|problem| format!("since: {problem}"))
+}
+
+fn log_limit(arguments: &Value) -> Result<u32, String> {
+    match optional_number_argument(arguments, "limit")? {
+        None | Some(0) => Ok(LOG_TOOL_LIMIT),
+        Some(limit) => Ok(u32::try_from(limit).unwrap_or(u32::MAX)),
+    }
+}
+
 fn post(deployment: &str, kind: EntryKind, mission: Option<u32>, to: Option<String>, text: String) -> Command {
     Command::Post { deployment: deployment.to_string(), entry: NewEntry { kind, mission, to, text, answers: None } }
 }
@@ -341,6 +376,9 @@ pub fn command_for_tool_call(name: &str, arguments: &Value, deployment: &str, po
             let filter = LogFilter {
                 mission: mission_number(arguments, "mission")?,
                 position: arguments.get("position").and_then(Value::as_str).map(str::to_string),
+                kinds: kinds_argument(arguments)?,
+                since_ms: since_argument(arguments, now_ms())?,
+                limit: Some(log_limit(arguments)?),
                 ..Default::default()
             };
             Command::Log { deployment, filter }
@@ -567,6 +605,21 @@ mod tests {
         assert!(matches!(call, Command::MissionRead { mission: None, .. }));
         let call = command_for_tool_call("mission_read", &json!({ "mission": 5 }), "deployment", "builder").unwrap();
         assert!(matches!(call, Command::MissionRead { mission: Some(5), .. }));
+    }
+
+    #[test]
+    fn the_log_tool_filters_and_stops_at_its_limit() {
+        let Command::Log { filter, .. } = command_for_tool_call("log", &json!({}), "deployment", "builder").unwrap() else { panic!() };
+        assert_eq!((filter.limit, filter.kinds, filter.since_ms), (Some(LOG_TOOL_LIMIT), None, None));
+        let arguments = json!({ "kinds": "handoff, Done note", "since": "2h", "limit": 20 });
+        let Command::Log { filter, .. } = command_for_tool_call("log", &arguments, "deployment", COMMANDER).unwrap() else { panic!() };
+        assert_eq!(filter.kinds, Some(vec![EntryKind::Handoff, EntryKind::Done, EntryKind::Note]));
+        assert_eq!(filter.limit, Some(20));
+        let two_hours_ago = now_ms() - 2 * 60 * 60 * 1000;
+        assert!(filter.since_ms.is_some_and(|since| (since - two_hours_ago).abs() < 60_000));
+        let bad_kind = command_for_tool_call("log", &json!({ "kinds": "handoff,gossip" }), "deployment", "builder").unwrap_err();
+        assert!(bad_kind.contains("gossip"), "{bad_kind}");
+        assert!(command_for_tool_call("log", &json!({ "since": "yesterday" }), "deployment", "builder").unwrap_err().starts_with("since:"));
     }
 
     #[test]

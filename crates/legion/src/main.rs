@@ -14,7 +14,6 @@ mod mcp_server;
 mod pretty;
 mod reply_format;
 mod service;
-mod time_span;
 
 use clap::{CommandFactory, Parser};
 use legion_proto::NAME;

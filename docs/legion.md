@@ -303,6 +303,12 @@ it's done and tells the commander once every part is in.
 - **Everyone, the strategist too:** `missions`, `mission_read`, `sessions`,
   `log`, `toolbox` (list the shared tools, or read one), `callouts`,
   `callout`.
+  `log` returns the newest 200 matching entries unless given a `limit`, and
+  takes `mission`, `position`, `kinds` (comma-separated) and `since` (`30m`,
+  `2h`, `1d`). A report or message tool takes its text under any of
+  `message`, `text`, `note`, `summary`, `reason`, `why`, `decision` or
+  `question`; `handoff` takes `to` for `next`; `mission_read`, `handoff`,
+  `done` and `blocked` with no `mission` mean the one the session holds.
 - **The commander and operators:** `send`, `note`, `ask` (the human),
   `flag_decision`, `share_tool`, `suggest` (a mission, to the human).
 
@@ -332,7 +338,9 @@ tool's first comment line.
 
 - **Hands over a full conversation.** Past `clearAt` (default 30%, 60% on OpenCode, or
   `false` for never), a session is asked for a "Handoff:" note, then started
-  again fresh, reading it. Claude Code's own summary is set 10 points later
+  again fresh, reading it. A commander started again, after a handover, after
+  ending by itself or after legiond restarts, gets its newest "Handoff:" note
+  in its first prompt. Claude Code's own summary is set 10 points later
   as a backstop. An OpenCode session hands over the same way: Legion reads
   how full it is from its server (its newest step's tokens over the model's
   context size), and OpenCode compacts it by itself as the backstop. An

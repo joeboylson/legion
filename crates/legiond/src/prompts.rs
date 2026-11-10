@@ -526,7 +526,7 @@ mod tests {
         let operator = fixed_operator(&ToolNaming::Command);
         assert!(operator.contains("- legion handoff <next> <note> [--mission <mission>]: Your step is done"));
         assert!(operator.contains("- legion flag-decision <decision> [--mission <mission>]: "));
-        assert!(operator.contains("- legion log [--mission <mission>] [--position <position>]: "));
+        assert!(operator.contains("- legion log [--mission <mission>] [--position <position>] [--kinds <kinds>] [--since <since>] [--limit <limit>]: "));
         assert!(operator.contains("- legion missions: "));
         assert!(operator.contains(&format!("can't go on. Tells the commander.\n{ARGUMENTS_AS_FLAGS}\n\n")));
         assert!(fixed_commander(&ToolNaming::Command).contains("- legion answer <question_entry> <text>: "));

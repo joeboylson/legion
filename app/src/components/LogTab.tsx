@@ -6,7 +6,7 @@ import type { Entry } from '@/generated/Entry'
 import { clockTime, entryKindLabel, entryRecipient } from '@/lib/format'
 import { askFor } from '@/lib/legion'
 
-const ALL_ENTRIES = { mission: null, position: null, kinds: null, since_ms: null, open_questions: false }
+const ALL_ENTRIES = { mission: null, position: null, kinds: null, since_ms: null, open_questions: false, limit: null }
 
 export function LogTab({ deploymentId, changeCount }: { deploymentId: string; changeCount: number }) {
   const [entries, setEntries] = useState<Entry[]>([])

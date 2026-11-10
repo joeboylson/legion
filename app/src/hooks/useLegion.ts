@@ -50,13 +50,13 @@ const loadDeploymentSnapshot = async (
     askFor('entries', {
       type: 'log',
       deployment: deployment.id,
-      filter: { mission: null, position: null, kinds: null, since_ms: null, open_questions: true },
+      filter: { mission: null, position: null, kinds: null, since_ms: null, open_questions: true, limit: null },
     }),
     isOpen
       ? askFor('entries', {
           type: 'log',
           deployment: deployment.id,
-          filter: { mission: null, position: null, kinds: ['suggestion'], since_ms: null, open_questions: false },
+          filter: { mission: null, position: null, kinds: ['suggestion'], since_ms: null, open_questions: false, limit: null },
         })
       : { entries: [] },
   ])

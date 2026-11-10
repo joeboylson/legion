@@ -21,7 +21,12 @@ fn passes_filter(entry: &Entry, filter: &LogFilter, answered_question_ids: &Hash
 /// `entries` are the whole deployment's, oldest first, so every answer is in view.
 pub fn entries_matching(entries: Vec<Entry>, filter: &LogFilter) -> Vec<Entry> {
     let answered_question_ids: HashSet<i64> = entries.iter().filter_map(|entry| entry.answers).collect();
-    entries.into_iter().filter(|entry| passes_filter(entry, filter, &answered_question_ids)).collect()
+    let mut matching: Vec<Entry> = entries.into_iter().filter(|entry| passes_filter(entry, filter, &answered_question_ids)).collect();
+    if let Some(limit) = filter.limit {
+        let older = matching.len().saturating_sub(limit as usize);
+        matching.drain(..older);
+    }
+    matching
 }
 
 /// What the next operator on a mission is told happened: not the step-by-step
@@ -78,6 +83,16 @@ mod tests {
     fn by_kind_and_time() {
         let filter = LogFilter { kinds: Some(vec![EntryKind::Question, EntryKind::Note]), since_ms: Some(2000), ..Default::default() };
         assert_eq!(ids(&entries_matching(sample_log(), &filter)), vec![2, 4]);
+    }
+
+    #[test]
+    fn a_limit_keeps_the_newest_that_match() {
+        let filter = LogFilter { limit: Some(2), ..Default::default() };
+        assert_eq!(ids(&entries_matching(sample_log(), &filter)), vec![3, 4]);
+        let filter = LogFilter { kinds: Some(vec![EntryKind::Question]), limit: Some(1), ..Default::default() };
+        assert_eq!(ids(&entries_matching(sample_log(), &filter)), vec![2]);
+        let filter = LogFilter { limit: Some(50), ..Default::default() };
+        assert_eq!(ids(&entries_matching(sample_log(), &filter)), vec![1, 2, 3, 4]);
     }
 
     #[test]

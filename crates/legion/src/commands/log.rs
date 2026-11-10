@@ -1,6 +1,6 @@
 //! `log`: the deployment log, filtered, followed live, or written to a file.
 
-use legion_proto::{Command, Entry, EntryKind, Event, LogFilter, Reply, ServerMessage};
+use legion_proto::{time_span::parse_time_span_ms, Command, Entry, EntryKind, Event, LogFilter, Reply, ServerMessage};
 
 use crate::{
     commands::show,
@@ -8,7 +8,6 @@ use crate::{
     live::Live,
     pretty::entries_text,
     reply_format::entry_markdown,
-    time_span::parse_time_span_ms,
 };
 
 pub struct LogInputs {
@@ -23,7 +22,7 @@ pub struct LogInputs {
 pub fn log_filter(inputs: &LogInputs, now_ms: i64) -> Result<LogFilter, String> {
     let kinds = inputs.kinds.iter().map(|kind| EntryKind::parse(kind).ok_or_else(|| format!("no entry kind {kind:?}"))).collect::<Result<Vec<_>, _>>()?;
     let since_ms = inputs.since.as_deref().map(parse_time_span_ms).transpose()?.map(|span| now_ms - span);
-    Ok(LogFilter { mission: inputs.mission, position: inputs.position.clone(), kinds: if kinds.is_empty() { None } else { Some(kinds) }, since_ms, open_questions: false })
+    Ok(LogFilter { mission: inputs.mission, position: inputs.position.clone(), kinds: if kinds.is_empty() { None } else { Some(kinds) }, since_ms, open_questions: false, limit: None })
 }
 
 /// Whether a new entry belongs in a followed log.

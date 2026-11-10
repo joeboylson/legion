@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod time_span;
 pub mod tools;
 
 /// Every name the new version uses comes from this, so it can run beside
@@ -279,6 +280,9 @@ pub struct LogFilter {
     /// Questions and decisions that have no answer yet, only.
     #[serde(default)]
     pub open_questions: bool,
+    /// Only the newest this many of the entries that match.
+    #[serde(default)]
+    pub limit: Option<u32>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
