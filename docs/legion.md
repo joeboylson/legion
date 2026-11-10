@@ -63,7 +63,9 @@ slow or flaky command, a file not to touch. Anyone calls one out with the
 `callout` tool (or `legion callout <text>`), at most 200 characters, one
 line. Legion adds it to `.legion/callouts.md` with the date and who said it,
 commits that file (unless git ignores `.legion/`, in which case it only writes it), and tells everyone running as a heads-up that wants no
-reply (a shared tool is announced the same way). Every session's instructions
+reply (a shared tool is announced the same way). A heads-up doesn't start a
+turn in a Claude Code session: it waits for the session's next real prompt (a
+message, a handoff, an answer) and goes in front of it. Every session's instructions
 list the newest 20. `callouts` (the tool, or `legion callouts`) reads them
 all.
 

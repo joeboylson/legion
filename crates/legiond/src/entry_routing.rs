@@ -87,6 +87,17 @@ pub fn route_entry(entry: NewEntry, facts: RoutingFacts) -> Result<NewEntry, Str
     }
 }
 
+/// What a Claude session is handed now from what waits for it. A prompt
+/// starts a turn, so heads-ups alone (callouts, shared tools) would wake an
+/// idle session, or start one more turn after a busy one, only to read them:
+/// they wait instead, and go with the session's next real prompt, oldest first.
+pub fn entries_to_hand(waiting: Vec<Entry>) -> Vec<Entry> {
+    match waiting.iter().all(|entry| entry.kind == EntryKind::Announcement) {
+        true => Vec::new(),
+        false => waiting,
+    }
+}
+
 /// How a delivered entry reads when it lands in a session.
 pub fn delivery_text(entry: &Entry) -> String {
     let mission_label = entry.mission.map(|number| format!("mission {number}"));
@@ -123,6 +134,16 @@ mod tests {
 
     fn entry(kind: EntryKind, mission: Option<u32>) -> Entry {
         Entry { id: 1, deployment: "r".into(), at_ms: 0, mission, from: "builder".into(), to: None, kind, text: "ok".into(), answers: Some(7) }
+    }
+
+    #[test]
+    fn heads_ups_alone_wait_for_a_real_prompt() {
+        let heads_up = || entry(EntryKind::Announcement, None);
+        assert!(entries_to_hand(vec![heads_up(), heads_up()]).is_empty());
+        let with_message = entries_to_hand(vec![heads_up(), entry(EntryKind::Message, Some(1))]);
+        let kinds: Vec<EntryKind> = with_message.iter().map(|handed| handed.kind).collect();
+        assert_eq!(kinds, [EntryKind::Announcement, EntryKind::Message]);
+        assert!(entries_to_hand(Vec::new()).is_empty());
     }
 
     #[test]
