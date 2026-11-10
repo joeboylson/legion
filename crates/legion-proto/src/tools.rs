@@ -310,7 +310,33 @@ fn lines_argument(arguments: &Value, name: &str) -> Result<Vec<String>, String> 
 fn optional_number_argument(arguments: &Value, name: &str) -> Result<Option<u64>, String> {
     match arguments.get(name) {
         None | Some(Value::Null) => Ok(None),
+        // Models often send a number as text ("158", "#158", "m158"): take it when it is one.
+        Some(Value::String(text)) => text
+            .trim()
+            .trim_start_matches(['#', 'm', 'M'])
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| format!("{name} must be a whole number")),
         Some(value) => value.as_u64().map(Some).ok_or_else(|| format!("{name} must be a whole number")),
+    }
+}
+
+#[cfg(test)]
+mod number_argument_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_number_sent_as_text_is_taken() {
+        for sent in [json!({"mission": 158}), json!({"mission": "158"}), json!({"mission": "#158"}), json!({"mission": " m158 "})] {
+            assert_eq!(optional_number_argument(&sent, "mission"), Ok(Some(158)));
+        }
+    }
+
+    #[test]
+    fn text_that_isnt_a_number_is_still_refused() {
+        assert!(optional_number_argument(&json!({"mission": "the AD-302 one"}), "mission").is_err());
+        assert!(optional_number_argument(&json!({"mission": -3}), "mission").is_err());
     }
 }
 
