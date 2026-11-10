@@ -82,7 +82,12 @@ Kept in git, so everyone working on the folder shares it.
   `permissionMode` for every session; `clearAt` (see below); `strategist`
   (below); `commanderModel`, the Claude model the commander runs on (such
   as `sonnet`; Claude Code's default when left out); `models`, named models
-  (see "Operators on other models" below).
+  (see "Operators on other models" below); `mcpServers`, the MCP servers
+  Claude sessions keep beside Legion's, by name (such as `["opie", "demi"]`).
+  Sessions start with `--strict-mcp-config`, so claude.ai's connectors (Drive,
+  Gmail, Figma …) and plugins' servers stay out. Left out, `mcpServers` keeps
+  every server added on this machine (`claude mcp add`, user or this folder's
+  local scope); a folder's `.mcp.json` servers come along only when named.
 - `operators/<name>/definition.md`: the operator's job, in plain words.
 - `operators/<name>/operator.json` (all optional): `model` (a Claude
   model, or the name of one of the folder's `models`),

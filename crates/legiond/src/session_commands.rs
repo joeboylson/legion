@@ -24,6 +24,7 @@ use crate::{
     prompts::{commander_prompt, operator_prompt, strategist_prompt, MissionBriefing, OperatorBriefing, StrategistBriefing, ToolNaming},
     session_arguments::{legion_tools_config, LaunchPlan},
     session_programs::{session_program, write_session_file, LaunchPlace},
+    mcp_servers::{kept_servers, read_sources, write_kept_servers},
     team_changes::{read_team, team_fingerprint, Team},
     sessions::{spawn_session, Session, SpawnRequest},
     permission_rules::opencode_permissions,
@@ -355,6 +356,15 @@ impl Daemon {
             let tools_config = legion_tools_config(&self.config.binary_folder, &self.config.socket_path, &deployment.id, &launch.position);
             let prompt_file = self.config.data_folder.join(PROMPTS_FOLDER_NAME).join(format!("{}-{}.{PROMPT_FILE_EXTENSION}", deployment.id, launch.position));
             write_session_file(&prompt_file, &launch.system_prompt)?;
+            let kept_servers_file = match launch.template {
+                Some(_) => None,
+                None => {
+                    let folder_path = &state.folders[folder_index].path;
+                    let named = read_settings(folder_path)?.mcp_servers;
+                    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                    write_kept_servers(&prompt_file, kept_servers(&read_sources(&home, folder_path), named.as_deref()))?
+                }
+            };
             let working_folder = match &part_checkout {
                 Some(checkout) => PathBuf::from(&checkout.path),
                 None => mission_working_folder(&state, folder_index, &deployment.id, mission)?,
@@ -364,6 +374,7 @@ impl Daemon {
             let place = LaunchPlace {
                 deployment_id: &deployment.id,
                 tools_config: &tools_config,
+                kept_servers_file: kept_servers_file.as_deref(),
                 prompt_file: &prompt_file,
                 tools_config_file: &tools_config_file,
                 config_file: &config_file,

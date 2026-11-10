@@ -33,6 +33,8 @@ pub const CHILD_SESSION_MARKERS: &[&str] = &["CLAUDECODE", "CLAUDE_CODE_CHILD_SE
 /// Set on every session Legion starts, so Hindsight's session miner skips
 /// them: they're the team's work, not a person's.
 pub const HINDSIGHT_NO_CAPTURE: (&str, &str) = ("HINDSIGHT_NO_CAPTURE", "1");
+/// claude.ai's connectors (Drive, Gmail, Figma …) stay out of Legion's Claude sessions.
+pub const CLAUDE_AI_SERVERS_ENV: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
 
 /// Skills turned on in claude.ai stay out of Legion's sessions, and their
 /// screens show no tips or suggested next prompts: no one types there.

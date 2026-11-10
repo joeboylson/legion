@@ -37,6 +37,8 @@ impl SessionProgram {
 pub struct LaunchPlace<'a> {
     pub deployment_id: &'a str,
     pub tools_config: &'a str,
+    /// A Claude session's other MCP servers, kept beside Legion's.
+    pub kept_servers_file: Option<&'a Path>,
     pub prompt_file: &'a Path,
     /// Where a template session's tools config goes, for `{toolsConfigFile}`.
     pub tools_config_file: &'a Path,
@@ -108,7 +110,7 @@ fn template_program(template: &HarnessTemplate, launch: &LaunchPlan, place: &Lau
 
 pub fn session_program(launch: &LaunchPlan, place: &LaunchPlace) -> Result<SessionProgram, String> {
     match &launch.template {
-        None => Ok(SessionProgram::Claude(session_arguments(launch, place.tools_config, place.prompt_file))),
+        None => Ok(SessionProgram::Claude(session_arguments(launch, place.tools_config, place.kept_servers_file, place.prompt_file))),
         Some(template) => template_program(template, launch, place),
     }
 }
@@ -159,6 +161,7 @@ mod tests {
         let place = LaunchPlace {
             deployment_id: "d1",
             tools_config: "{\"mcpServers\":{}}",
+            kept_servers_file: None,
             prompt_file: &prompt_file,
             tools_config_file: &tools_file,
             config_file: &config_file,
@@ -183,7 +186,7 @@ mod tests {
     }
 
     fn place_in<'a>(folder: &'a Path, prompt_file: &'a Path, tools_file: &'a Path, config_file: &'a Path) -> LaunchPlace<'a> {
-        LaunchPlace { deployment_id: "d1", tools_config: "{}", prompt_file, tools_config_file: tools_file, config_file, working_folder: folder, binary_folder: folder, socket_path: folder }
+        LaunchPlace { deployment_id: "d1", tools_config: "{}", kept_servers_file: None, prompt_file, tools_config_file: tools_file, config_file, working_folder: folder, binary_folder: folder, socket_path: folder }
     }
 
     #[test]
@@ -220,7 +223,7 @@ mod tests {
         let folder = scratch_folder();
         let prompt_file = folder.join("d1-builder.md");
         let tools_file = folder.join("d1-builder.tools.json");
-        let place = LaunchPlace { deployment_id: "d1", tools_config: "{}", prompt_file: &prompt_file, tools_config_file: &tools_file, config_file: &folder, working_folder: &folder, binary_folder: &folder, socket_path: &folder };
+        let place = LaunchPlace { deployment_id: "d1", tools_config: "{}", kept_servers_file: None, prompt_file: &prompt_file, tools_config_file: &tools_file, config_file: &folder, working_folder: &folder, binary_folder: &folder, socket_path: &folder };
         let program = session_program(&spark_plan(None), &place).unwrap();
         assert!(!program.reports_itself());
         assert!(matches!(program, SessionProgram::Claude(arguments) if arguments.contains(&"--mcp-config".to_string())));

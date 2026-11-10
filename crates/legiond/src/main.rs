@@ -31,6 +31,7 @@ mod ids;
 mod lean_prompt;
 mod log_commands;
 mod machine_settings;
+mod mcp_servers;
 mod mission_commands;
 mod mission_parts;
 mod mission_status;
